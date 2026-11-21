@@ -33,13 +33,14 @@ from fastapi.responses import (
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from app import agenda, alertas, config, db, universo
+from app import agenda, alertas, config, db, manutencao, universo
 from app.fontes import cvm, msn
 from app.motor import (
     backtest,
     consolidado,
     estrategias,
     indicadores,
+    opcoes as opcoes_motor,
     rankings,
     screening,
     tecnicos,
@@ -1894,6 +1895,44 @@ async def reincluir_no_universo(request: Request) -> RedirectResponse:
     return _redirecionar_universo(f"{resultado['ticker']} reincluído na lista")
 
 
+@app.get("/opcoes", response_class=HTMLResponse)
+def pagina_opcoes(request: Request) -> HTMLResponse:
+    data_ref = consultas.data_opcoes()
+    ativos = consultas.ativos_com_opcoes(data_ref) if data_ref else []
+    escolhido = (request.query_params.get("ativo") or "").upper().strip()
+    if escolhido not in ativos:
+        escolhido = ativos[0] if ativos else ""
+
+    analise: dict[str, Any] | None = None
+    if escolhido and data_ref:
+        dados_ativo = consultas.carregar_ativo(escolhido)
+        ultima = (dados_ativo or {}).get("ultima") or {}
+        preco = ultima.get("fechamento")
+        linhas = consultas.opcoes_de(escolhido, data_ref)
+        if preco and linhas:
+            analise = opcoes_motor.avaliar(
+                float(preco), linhas, date.fromisoformat(data_ref)
+            )
+            analise["ativo"] = escolhido
+            analise["nome"] = ((dados_ativo or {}).get("ativo") or {}).get("nome")
+            analise["preco_data"] = ultima.get("data")
+            # A tabela da página mostra só as opções fora do dinheiro: são as
+            # que fazem sentido para vender prêmio e têm IV confiável.
+            analise["otm"] = [item for item in analise["cadeia"] if not item["itm"]]
+
+    return templates.TemplateResponse(
+        request=request,
+        name="opcoes.html",
+        context=_contexto(
+            request,
+            data_ref=data_ref,
+            ativos=ativos,
+            escolhido=escolhido,
+            analise=analise,
+        ),
+    )
+
+
 @app.get("/ativos", response_class=HTMLResponse)
 def pagina_ativos(request: Request) -> HTMLResponse:
     classe = request.query_params.get("classe") or None
@@ -3078,6 +3117,7 @@ def pagina_fontes(request: Request) -> HTMLResponse:
             auto_refresh=auto_refresh,
             agendamento=agenda.agendamento(),
             proxima_coleta=proxima_coleta,
+            manutencao=manutencao.estado(),
             aviso=request.query_params.get("aviso"),
         ),
     )
@@ -3127,6 +3167,30 @@ def capturar_cnpjs_fii() -> RedirectResponse:
     return RedirectResponse(
         url=f"/fontes?{urlencode({'aviso': aviso})}", status_code=303
     )
+
+
+@app.post("/fontes/limpeza")
+def limpar_dados() -> RedirectResponse:
+    """Apaga dado e arquivo velho e volta para /fontes com o resumo."""
+
+    try:
+        resumo = manutencao.limpar()
+    except Exception as exc:  # noqa: BLE001 - a tela mostra o erro
+        return RedirectResponse(
+            url=f"/fontes?{urlencode({'aviso': f'limpeza falhou: {type(exc).__name__}: {exc}'})}",
+            status_code=303,
+        )
+    antes, depois = resumo["antes"], resumo["depois"]
+    aviso = (
+        f"limpeza: {resumo['opcoes']} opções, {resumo['cotacoes']} cotações, "
+        f"{resumo['fundamentos']} fundamentos, {resumo['coletas']} coletas, "
+        f"{resumo['falhas']} falhas, {resumo['rankings']} gerações de ranking, "
+        f"{resumo['arquivos_b3']} arquivo(s) da B3, {resumo['cvm']} informe(s) da CVM "
+        f"e {resumo['backups']} backup(s); "
+        f"banco {antes['banco_mb']} → {depois['banco_mb']} MB, "
+        f"livre {antes['livre_gb']} → {depois['livre_gb']} GB"
+    )
+    return RedirectResponse(url=f"/fontes?{urlencode({'aviso': aviso})}", status_code=303)
 
 
 @app.post("/fontes/planilha-btg")
@@ -3220,7 +3284,7 @@ async def atualizar_form(request: Request, background: BackgroundTasks) -> Redir
             url=f"/fontes?{urlencode({'aviso': aviso})}", status_code=303
         )
     fonte = str(form.get("fonte") or "").strip()
-    if fonte in {"estimativas", "consenso"}:
+    if fonte in {"estimativas", "consenso", "opcoes"}:
         background.add_task(_executar_coleta_fonte, id_coleta, fonte, lista)
         aviso = f"coleta de {fonte} iniciada (id {id_coleta})"
         return RedirectResponse(
@@ -3246,6 +3310,9 @@ def _executar_coleta_fonte(id_coleta: int, fonte: str, tickers: list[str]) -> No
             }
             falhas = sum(int(item.get("falhas", 0)) for item in resumo.values())
             status = "ok" if falhas == 0 else "parcial"
+        elif fonte == "opcoes":
+            resumo = coletor.coletar_opcoes()
+            status = "ok" if not resumo.get("erros") else "falha"
         else:
             resumo = coletor.coletar_consenso(tickers)
             status = "ok" if resumo.get("falhas", 0) == 0 else "parcial"

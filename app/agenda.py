@@ -28,9 +28,11 @@ JOB_IDS = (
     "consenso",
     "estimativas",
     "rankings",
+    "opcoes",
     "cvm_mensal",
     "frescor",
     "backup",
+    "limpeza",
 )
 JOBS_COLETA = ("cotacoes", "fundamentos", "consenso", "estimativas", "rankings")
 OFFSETS_COLETA = {
@@ -49,6 +51,7 @@ TIPOS_COLETA_JOB = {
     "consenso": "consenso",
     "estimativas": "estimativas",
     "cvm_mensal": "cvm_mensal",
+    "opcoes": "opcoes",
 }
 
 _scheduler: BackgroundScheduler | None = None
@@ -234,6 +237,31 @@ def _job_estimativas() -> dict[str, Any]:
         db.finalizar_coleta(id_coleta, status, resumo)
 
 
+def _job_opcoes() -> dict[str, Any]:
+    """Cadeia de opções do último pregão (COTAHIST/B3, fim do dia)."""
+
+    from scripts.coletar import coletar_opcoes
+
+    id_coleta = db.abrir_coleta_ou_recusar("opcoes")
+    if id_coleta is None:
+        logger.info("coleta já em andamento: opções recusada")
+        return {"status": "recusado", "tipo": "opcoes"}
+
+    _registrar("opcoes", "em_andamento")
+    resumo: dict[str, Any] = {}
+    status = "falha"
+    try:
+        resumo = coletar_opcoes()
+        status = "ok" if not resumo.get("erros") else "falha"
+        return {"status": status, "coleta": id_coleta, **resumo}
+    except Exception as exc:  # noqa: BLE001
+        resumo = {"erro": f"{type(exc).__name__}: {exc}"}
+        db.registrar_falha("b3", None, "opcoes", resumo["erro"])
+        raise
+    finally:
+        db.finalizar_coleta(id_coleta, status, resumo)
+
+
 def _garantir_cnpjs_fii() -> dict[str, Any] | None:
     """Captura CNPJs ausentes antes de ler a CVM (a CVM é indexada por CNPJ).
 
@@ -327,6 +355,12 @@ def _job_frescor() -> dict[str, Any]:
     return {"desatualizado": desatualizados, "falha_coleta": falhas}
 
 
+def _job_limpeza() -> dict[str, Any]:
+    from app import manutencao
+
+    return manutencao.limpar()
+
+
 def _job_backup() -> dict[str, Any]:
     from scripts import backup
 
@@ -340,9 +374,11 @@ JOBS: dict[str, Callable[[], Any]] = {
     "consenso": _job_consenso,
     "estimativas": _job_estimativas,
     "rankings": _job_rankings,
+    "opcoes": _job_opcoes,
     "cvm_mensal": _job_cvm_mensal,
     "frescor": _job_frescor,
     "backup": _job_backup,
+    "limpeza": _job_limpeza,
 }
 
 
@@ -431,9 +467,11 @@ def criar_scheduler() -> BackgroundScheduler:
     )
     gatilhos.update(
         {
+            "opcoes": CronTrigger(day_of_week="mon-fri", hour=7, minute=5, timezone=FUSO),
             "cvm_mensal": CronTrigger(day=5, hour=7, minute=0, timezone=FUSO),
             "frescor": CronTrigger(hour=8, minute=10, timezone=FUSO),
             "backup": CronTrigger(hour=3, minute=20, timezone=FUSO),
+            "limpeza": CronTrigger(day_of_week="sun", hour=3, minute=40, timezone=FUSO),
         }
     )
     for job_id in JOB_IDS:

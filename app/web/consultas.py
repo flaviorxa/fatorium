@@ -775,6 +775,43 @@ def ultima_coleta() -> dict[str, Any] | None:
     return _dict(linha) if linha is not None else None
 
 
+def data_opcoes() -> str | None:
+    """Última data com opções gravadas (COTAHIST)."""
+
+    with db.conectar() as conn:
+        linha = conn.execute("SELECT MAX(data) AS data FROM opcoes").fetchone()
+    return linha["data"] if linha is not None else None
+
+
+def ativos_com_opcoes(data_ref: str) -> list[str]:
+    """Tickers do universo que têm cadeia de opções na data."""
+
+    with db.conectar() as conn:
+        linhas = conn.execute(
+            """
+            SELECT a.ticker
+              FROM ativos a
+              JOIN opcoes o ON o.raiz = substr(a.ticker, 1, 4)
+             WHERE o.data = ? AND a.classe = 'acao_b3'
+             GROUP BY a.ticker
+             ORDER BY SUM(o.volume) DESC, a.ticker
+            """,
+            (data_ref,),
+        ).fetchall()
+    return [linha["ticker"] for linha in linhas]
+
+
+def opcoes_de(ticker: str, data_ref: str) -> list[dict[str, Any]]:
+    """Séries de opções do ativo na data (a raiz são as 4 primeiras letras)."""
+
+    with db.conectar() as conn:
+        linhas = conn.execute(
+            "SELECT * FROM opcoes WHERE raiz = ? AND data = ?",
+            (ticker[:4], data_ref),
+        ).fetchall()
+    return [_dict(linha) for linha in linhas]
+
+
 def valor_item(item: dict[str, Any], chave: str) -> Any:
     if chave == "consenso":
         partes = []

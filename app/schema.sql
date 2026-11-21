@@ -109,7 +109,23 @@ CREATE TABLE IF NOT EXISTS rankings_geracoes (
     resumo_json TEXT
 );
 
+CREATE TABLE IF NOT EXISTS opcoes (
+    data TEXT NOT NULL,
+    ticker TEXT NOT NULL,
+    raiz TEXT NOT NULL,
+    tipo TEXT NOT NULL,
+    strike REAL NOT NULL,
+    vencimento TEXT NOT NULL,
+    ultimo REAL,
+    bid REAL,
+    ask REAL,
+    volume REAL,
+    quantidade INTEGER,
+    PRIMARY KEY (data, ticker)
+);
+
 CREATE INDEX IF NOT EXISTS idx_cotacoes_ticker_data ON cotacoes (ticker, data);
+CREATE INDEX IF NOT EXISTS idx_opcoes_raiz ON opcoes (raiz, data);
 CREATE INDEX IF NOT EXISTS idx_fundamentos_ticker_data ON fundamentos (ticker, data_ref);
 CREATE INDEX IF NOT EXISTS idx_falhas_fonte ON falhas (fonte);
 CREATE INDEX IF NOT EXISTS idx_rankings_estrategia ON rankings (estrategia, id);

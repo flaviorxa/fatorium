@@ -76,7 +76,7 @@ def test_frequencia_desligada_remove_so_a_cadeia(monkeypatch, tmp_path):
 
     jobs = {job.id for job in agenda.criar_scheduler().get_jobs()}
 
-    assert jobs == {"cvm_mensal", "frescor", "backup"}
+    assert jobs == {"cvm_mensal", "frescor", "backup", "opcoes", "limpeza"}
 
 
 def test_validar_agendamento_normaliza_e_rejeita_invalidos():

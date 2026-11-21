@@ -1331,3 +1331,51 @@ def test_ranking_dividendos_projetados_mostra_as_colunas_do_dashboard(cliente):
     assert "DY projetado" in resposta.text
     assert "Preço-teto (Bazin)" in resposta.text
     assert "Ano da projeção" in resposta.text
+
+def test_pagina_de_opcoes_mostra_cadeia_e_estrategias(cliente):
+    hoje = date.today()
+    venc = (hoje + timedelta(days=30)).strftime("%Y%m%d")
+    with db.conectar() as conn:
+        conn.execute(
+            "INSERT INTO cotacoes (ticker, data, fechamento) VALUES ('PETR4', ?, 42.67)",
+            (hoje.isoformat(),),
+        )
+        for ticker, tipo, strike, premio in (
+            ("PETRL467", "call", 44.41, 1.00),
+            ("PETRX436", "put", 41.91, 1.05),
+        ):
+            conn.execute(
+                "INSERT INTO opcoes (data, ticker, raiz, tipo, strike, vencimento,"
+                " ultimo, bid, ask, volume, quantidade)"
+                " VALUES (?, ?, 'PETR', ?, ?, ?, ?, 0, 0, 1000000, 500)",
+                (hoje.isoformat(), ticker, tipo, strike, venc, premio),
+            )
+
+    resposta = cliente.get("/opcoes?ativo=PETR4")
+
+    assert resposta.status_code == 200
+    assert "Double Call" in resposta.text
+    assert "Double Put" in resposta.text
+    assert "Trava de baixa" in resposta.text
+    assert "PETRL467" in resposta.text
+
+def test_botao_de_opcoes_dispara_a_coleta(monkeypatch, tmp_path):
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "invest.db")
+    chamadas = []
+    monkeypatch.setattr(
+        "app.api.main._executar_coleta_fonte",
+        lambda id_coleta, fonte, tickers: chamadas.append(fonte),
+    )
+
+    with TestClient(app, headers=CABECALHO_TESTE) as cliente:
+        resposta = cliente.post(
+            "/atualizar",
+            data={"fonte": "opcoes"},
+            headers={"Origin": "http://testserver"},
+            follow_redirects=False,
+        )
+
+    assert resposta.status_code == 303
+    assert chamadas == ["opcoes"]
+
+

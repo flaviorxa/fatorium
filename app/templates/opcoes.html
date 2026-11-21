@@ -1,0 +1,308 @@
+{% extends "base.html" %}
+{% block titulo %}Opções — FATORIUM{% endblock %}
+
+{% block conteudo %}
+<p class="trilha">Opções</p>
+<h1>Opções</h1>
+<p class="ajuda">
+  Opção é um contrato: dá o <strong>direito</strong> (a quem compra) e a
+  <strong>obrigação</strong> (a quem vende) de negociar a ação por um preço
+  combinado até uma data. Esta página mostra a cadeia do último pregão e
+  calcula o que cada estratégia rende — e o que pode dar errado.
+  Fonte: arquivo público COTAHIST da B3 (fim do dia, sem book em tempo real).
+</p>
+
+<section aria-labelledby="entenda">
+  <h2 id="entenda">Entenda o básico</h2>
+  <div class="cartoes">
+    <div class="cartao">
+      <span class="cartao-rotulo">Call</span>
+      <strong class="cartao-numero">direito de comprar</strong>
+      <span class="cartao-detalhe">Quem compra a call paga um prêmio e pode comprar a ação pelo strike. Quem vende a call recebe o prêmio e é obrigado a entregar a ação se for exercido.</span>
+    </div>
+    <div class="cartao">
+      <span class="cartao-rotulo">Put</span>
+      <strong class="cartao-numero">direito de vender</strong>
+      <span class="cartao-detalhe">Quem compra a put paga um prêmio e pode vender a ação pelo strike. Quem vende a put recebe o prêmio e é obrigado a comprar a ação se for exercido.</span>
+    </div>
+    <div class="cartao">
+      <span class="cartao-rotulo">Strike e vencimento</span>
+      <strong class="cartao-numero">o combinado</strong>
+      <span class="cartao-detalhe">Strike é o preço combinado; vencimento é o último dia para exercer. Na B3, 1 contrato = 100 ações.</span>
+    </div>
+    <div class="cartao">
+      <span class="cartao-rotulo">Dentro ou fora do dinheiro</span>
+      <strong class="cartao-numero">ITM / OTM</strong>
+      <span class="cartao-detalhe">Dentro do dinheiro (ITM) = exercer já dá lucro. Fora do dinheiro (OTM) = o strike está longe do preço atual; é onde se vende prêmio com mais segurança.</span>
+    </div>
+  </div>
+
+  <details class="ajuda">
+    <summary>Como o site calcula (e o que é volatilidade implícita)</summary>
+    <p>
+      O <strong>prêmio</strong> é o preço da opção. A <strong>volatilidade implícita
+      (IV)</strong> é a volatilidade que o mercado está pagando por aquele prêmio,
+      calculada pelo modelo Black-Scholes com a Selic de {{ formato.percentual(analise.taxa * 100) if analise else "15,00%" }} ao ano.
+      IV alta = opção cara; IV baixa = opção barata, comparando com o quanto a ação
+      costuma oscilar (volatilidade realizada).
+    </p>
+    <p>
+      Os retornos “ao ano” são o retorno do período (prêmio ÷ preço) multiplicado
+      por 365 ÷ dias. Servem para comparar séries de prazos diferentes, não como
+      promessa: você só repete a operação se o preço continuar onde está.
+    </p>
+    <p>
+      Opções da B3 são <strong>americanas</strong> (podem ser exercidas antes do
+      vencimento) e o cálculo usa o modelo europeu; em ação que paga dividendo,
+      isso muda o resultado — quem vendeu call pode perder o dividendo se for
+      exercido antes da data ex.
+    </p>
+  </details>
+</section>
+
+<form method="get" action="/opcoes" class="filtros">
+  <div class="campo">
+    <label for="ativo">Ativo</label>
+    <input id="ativo" name="ativo" list="lista-ativos" value="{{ escolhido }}" placeholder="PETR4">
+    <datalist id="lista-ativos">
+      {% for ticker in ativos %}<option value="{{ ticker }}">{% endfor %}
+    </datalist>
+  </div>
+  <div class="acoes"><button type="submit">Ver opções</button></div>
+</form>
+
+{% if not analise %}
+  <p class="na">
+    {% if not data_ref %}Nenhuma coleta de opções ainda — rode a coleta em Fontes.{% else %}Sem cadeia de opções para {{ escolhido }} em {{ formato.data_br(data_ref) }}.{% endif %}
+  </p>
+{% else %}
+<p class="ajuda">
+  {{ analise.ativo }}{% if analise.nome %} — {{ analise.nome }}{% endif %} ·
+  fechamento {{ formato.moeda(analise.preco) }} em {{ formato.data_br(analise.preco_data) }} ·
+  opções de {{ formato.data_br(data_ref) }} ·
+  IV mediana fora do dinheiro: {{ formato.percentual(analise.iv_mediana * 100) if analise.iv_mediana else "N/A" }} ·
+  {{ analise.cadeia|length }} séries com volume ≥ R$ 300 mil.
+</p>
+
+<section aria-labelledby="cadeia">
+  <h2 id="cadeia">Cadeia mais líquida</h2>
+  <p class="ajuda">As {{ 20 if analise.otm|length > 20 else analise.otm|length }} séries <strong>fora do dinheiro</strong> mais negociadas (as que fazem sentido para vender prêmio). Prêmio = último negócio (ou meio do book, quando o spread é apertado); IV não aparece nas opções dentro do dinheiro porque o preço embute muito valor intrínseco.</p>
+  <div class="tabela-rolagem">
+    <table>
+      <thead>
+        <tr>
+          <th scope="col">Série</th>
+          <th scope="col">Tipo</th>
+          <th scope="col" class="num">Strike</th>
+          <th scope="col">Vencimento</th>
+          <th scope="col" class="num">Dias</th>
+          <th scope="col" class="num">Prêmio</th>
+          <th scope="col" class="num">IV</th>
+          <th scope="col" class="num">Volume</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for item in analise.otm[:20] %}
+        <tr>
+          <td>{{ item.ticker }}</td>
+          <td>{{ "Call" if item.tipo == "call" else "Put" }}</td>
+          <td class="num">{{ formato.moeda(item.strike) }}</td>
+          <td>{{ formato.data_br(item.vencimento) }}</td>
+          <td class="num">{{ item.dias }}</td>
+          <td class="num">{{ formato.moeda(item.premio) }}</td>
+          <td class="num">{{ formato.percentual(item.iv * 100) if item.iv else "—" }}</td>
+          <td class="num">{{ formato.inteiro(item.volume) }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section aria-labelledby="coberta">
+  <h2 id="coberta">Double Call — venda coberta (dividendo sintético)</h2>
+  <p class="ajuda">
+    Você já tem {{ analise.ativo }} e vende uma call com strike acima do preço
+    atual. Recebe o prêmio agora; se a ação ficar abaixo do strike até o
+    vencimento, o prêmio é seu e você repete a operação. Se subir e for
+    exercido, entrega as ações pelo strike — ganha o prêmio + a valorização até
+    ali, mas abre mão do que passar disso.
+    <strong>Regra de ouro: só venda call de ação que você já tem.</strong>
+  </p>
+  <div class="tabela-rolagem">
+    <table>
+      <thead>
+        <tr>
+          <th scope="col">Série</th>
+          <th scope="col">Vencimento</th>
+          <th scope="col" class="num">Strike</th>
+          <th scope="col" class="num">Dist. do preço</th>
+          <th scope="col" class="num">Prêmio</th>
+          <th scope="col" class="num">% no período</th>
+          <th scope="col" class="num">% ao ano</th>
+          <th scope="col" class="num">Se exercer (a.a.)</th>
+          <th scope="col" class="num">Capital (100 ações)</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for item in analise.venda_coberta %}
+        <tr>
+          <td>{{ item.ticker }}</td>
+          <td>{{ formato.data_br(item.vencimento) }}</td>
+          <td class="num">{{ formato.moeda(item.strike) }}</td>
+          <td class="num">{{ formato.percentual(item.otm_pct, sinal=True) }}</td>
+          <td class="num">{{ formato.moeda(item.premio) }}</td>
+          <td class="num dy">{{ formato.percentual(item.pct_periodo) }}</td>
+          <td class="num">{{ formato.percentual(item.pct_ano) }}</td>
+          <td class="num">{{ formato.percentual(item.pct_ano_exercido) }}</td>
+          <td class="num">{{ formato.moeda(item.capital) }}</td>
+        </tr>
+        {% else %}
+        <tr><td colspan="9" class="na">Nenhuma call fora do dinheiro com liquidez.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section aria-labelledby="put">
+  <h2 id="put">Double Put — comprar mais barato (put com caixa reservado)</h2>
+  <p class="ajuda">
+    Você quer {{ analise.ativo }} mais barato, então vende uma put com strike
+    abaixo do preço atual e deixa o dinheiro reservado (num CDB de liquidez
+    diária, por exemplo, que continua rendendo CDI). Recebe o prêmio agora; se
+    a ação ficar acima do strike, o prêmio é seu. Se cair abaixo, você é
+    obrigado a comprar pelo strike — seu preço efetivo é
+    <strong>strike − prêmio</strong>.
+    <strong>Regra de ouro: só venda put com o caixa para comprar as ações.</strong>
+  </p>
+  <div class="tabela-rolagem">
+    <table>
+      <thead>
+        <tr>
+          <th scope="col">Série</th>
+          <th scope="col">Vencimento</th>
+          <th scope="col" class="num">Strike</th>
+          <th scope="col" class="num">Dist. do preço</th>
+          <th scope="col" class="num">Prêmio</th>
+          <th scope="col" class="num">% no período</th>
+          <th scope="col" class="num">% ao ano</th>
+          <th scope="col" class="num">Preço efetivo</th>
+          <th scope="col" class="num">Caixa (100 ações)</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for item in analise.put_caixa %}
+        <tr>
+          <td>{{ item.ticker }}</td>
+          <td>{{ formato.data_br(item.vencimento) }}</td>
+          <td class="num">{{ formato.moeda(item.strike) }}</td>
+          <td class="num">{{ formato.percentual(item.otm_pct, sinal=True) }}</td>
+          <td class="num">{{ formato.moeda(item.premio) }}</td>
+          <td class="num dy">{{ formato.percentual(item.pct_periodo) }}</td>
+          <td class="num">{{ formato.percentual(item.pct_ano) }}</td>
+          <td class="num">{{ formato.moeda(item.preco_efetivo) }}</td>
+          <td class="num">{{ formato.moeda(item.capital) }}</td>
+        </tr>
+        {% else %}
+        <tr><td colspan="9" class="na">Nenhuma put fora do dinheiro com liquidez.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section aria-labelledby="travas">
+  <h2 id="travas">Travas (spreads) — risco e ganho limitados</h2>
+  <p class="ajuda">
+    A trava compra uma opção e vende outra do mesmo tipo, mesmo vencimento e
+    strike diferente. O custo é a diferença entre os prêmios e é o <strong>máximo
+    que você pode perder</strong>; o ganho máximo é a diferença entre os strikes
+    menos esse custo. A trava de alta usa calls (aposta que sobe até o strike
+    vendido); a de baixa usa puts (aposta que cai até o strike comprado).
+    Por ter as duas pontas, custa menos que comprar a opção sozinha — e ganha
+    menos.
+  </p>
+
+  <h3>Trava de alta (bull call spread)</h3>
+  <div class="tabela-rolagem">
+    <table>
+      <thead>
+        <tr>
+          <th scope="col">Compra</th>
+          <th scope="col">Vende</th>
+          <th scope="col">Vencimento</th>
+          <th scope="col" class="num">Custo</th>
+          <th scope="col" class="num">Ganho máx.</th>
+          <th scope="col" class="num">Perda máx.</th>
+          <th scope="col" class="num">Break-even</th>
+          <th scope="col" class="num">Retorno</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for item in analise.trava_alta %}
+        <tr>
+          <td>{{ item.k1.ticker }}</td>
+          <td>{{ item.k2.ticker }}</td>
+          <td>{{ formato.data_br(item.vencimento) }}</td>
+          <td class="num">{{ formato.moeda(item.custo) }}</td>
+          <td class="num">{{ formato.moeda(item.ganho_max) }}</td>
+          <td class="num">{{ formato.moeda(item.perda_max) }}</td>
+          <td class="num">{{ formato.moeda(item.break_even) }}</td>
+          <td class="num dy">{{ formato.percentual(item.retorno) }}</td>
+        </tr>
+        {% else %}
+        <tr><td colspan="8" class="na">Nenhuma trava de alta com liquidez.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <h3>Trava de baixa (bear put spread)</h3>
+  <div class="tabela-rolagem">
+    <table>
+      <thead>
+        <tr>
+          <th scope="col">Compra</th>
+          <th scope="col">Vende</th>
+          <th scope="col">Vencimento</th>
+          <th scope="col" class="num">Custo</th>
+          <th scope="col" class="num">Ganho máx.</th>
+          <th scope="col" class="num">Perda máx.</th>
+          <th scope="col" class="num">Break-even</th>
+          <th scope="col" class="num">Retorno</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for item in analise.trava_baixa %}
+        <tr>
+          <td>{{ item.k2.ticker }}</td>
+          <td>{{ item.k1.ticker }}</td>
+          <td>{{ formato.data_br(item.vencimento) }}</td>
+          <td class="num">{{ formato.moeda(item.custo) }}</td>
+          <td class="num">{{ formato.moeda(item.ganho_max) }}</td>
+          <td class="num">{{ formato.moeda(item.perda_max) }}</td>
+          <td class="num">{{ formato.moeda(item.break_even) }}</td>
+          <td class="num dy">{{ formato.percentual(item.retorno) }}</td>
+        </tr>
+        {% else %}
+        <tr><td colspan="8" class="na">Nenhuma trava de baixa com liquidez.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section aria-labelledby="riscos">
+  <h2 id="riscos">Antes de operar</h2>
+  <ul class="ajuda">
+    <li><strong>Nunca opere descoberto.</strong> Call vendida exige a ação em custódia; put vendida exige o caixa para comprar.</li>
+    <li><strong>Liquidez manda.</strong> Só entram aqui séries com volume ≥ R$ 300 mil no dia; fora disso, o spread do book come o prêmio.</li>
+    <li><strong>O dado é de fechamento.</strong> O preço de amanhã abre diferente; confira o book na corretora antes de mandar a ordem.</li>
+    <li><strong>Exercício antecipado existe</strong> (opções americanas) — e em ação que paga dividendo ele fica mais provável perto da data ex.</li>
+    <li><strong>Imposto:</strong> resultado de opções tem tributação própria (day trade e swing trade, 15% a 20%, com DARF mensal). Guarde as notas.</li>
+    <li><strong>Isto não é recomendação.</strong> Os números são calculados a partir de preços públicos e podem conter série sem negócio no dia.</li>
+  </ul>
+</section>
+{% endif %}
+{% endblock %}

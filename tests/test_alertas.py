@@ -134,7 +134,9 @@ def test_api_pagina_e_marcacao_de_lido(monkeypatch, tmp_path):
             "cvm_mensal",
             "frescor",
             "backup",
-        }
+            "opcoes",
+            "limpeza",
+            }
 
         pagina = cliente.get("/alertas")
         assert pagina.status_code == 200

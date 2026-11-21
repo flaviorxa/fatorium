@@ -83,6 +83,22 @@
   </p>
 </section>
 
+
+<section aria-labelledby="manutencao">
+  <h2 id="manutencao">Manutenção</h2>
+  <p class="ajuda">
+    Banco {{ manutencao.banco_mb }} MB · arquivos da B3 {{ manutencao.b3_mb }} MB ·
+    CVM {{ manutencao.cvm_mb }} MB · backups {{ manutencao.backups_mb }} MB · <strong>{{ manutencao.livre_gb }} GB livres</strong> no disco.
+    A limpeza apaga opções com mais de 90 dias, cotações com mais de 5 anos,
+    fundamentos com mais de 2 anos, coletas com mais de 180 dias, falhas e alertas
+    com mais de 90 dias, arquivos da B3 de anos anteriores, planilhas com mais de
+    180 dias, informes da CVM com mais de 120 dias e backups além dos 10 mais novos. Também roda sozinha todo domingo às 03:40.
+  </p>
+  <form method="post" action="/fontes/limpeza">
+    <div class="acoes"><button type="submit">Limpar agora</button></div>
+  </form>
+</section>
+
 <section aria-labelledby="coleta">
   <h2 id="coleta">Coleta manual</h2>
   {% if coleta %}
@@ -122,6 +138,7 @@
     <div class="acoes">
       <button type="submit" name="fonte" value="estimativas">Baixar preços-alvo (BTG + Genial)</button>
       <button type="submit" name="fonte" value="consenso">Baixar consenso MSN</button>
+      <button type="submit" name="fonte" value="opcoes">Baixar opções da B3</button>
     </div>
   </form>
   <p class="ajuda">O job semanal de segunda (19:35) baixa as duas fontes de preço-alvo; estes botões disparam a coleta na hora.</p>

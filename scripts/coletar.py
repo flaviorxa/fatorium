@@ -272,6 +272,14 @@ def _coletar_um(
     }
 
 
+def coletar_opcoes() -> dict[str, Any]:
+    """Cadeia de opções do último pregão, do COTAHIST público da B3."""
+
+    from app.fontes import opcoes_b3
+
+    return opcoes_b3.coletar()
+
+
 def coletar_consenso(tickers: list[str]) -> dict[str, Any]:
     """Coleta apenas o consenso de analistas do MSN, em paralelo (3 workers)."""
 
@@ -583,6 +591,11 @@ def main() -> None:
         action="store_true",
         help="coleta apenas o preço-alvo do Research BTG Pactual",
     )
+    parser.add_argument(
+        "--opcoes",
+        action="store_true",
+        help="coleta apenas a cadeia de opções da B3 (COTAHIST)",
+    )
     args = parser.parse_args()
 
     if args.tickers:
@@ -590,7 +603,9 @@ def main() -> None:
     else:
         tickers = list(config.ler_universo().keys())
 
-    if args.btg:
+    if args.opcoes:
+        tipo = "opcoes"
+    elif args.btg:
         tipo = "btg"
     elif args.genial:
         tipo = "genial"
@@ -603,7 +618,9 @@ def main() -> None:
         print("coleta já em andamento")
         return
     try:
-        if args.consenso:
+        if args.opcoes:
+            resumo = coletar_opcoes()
+        elif args.consenso:
             resumo = coletar_consenso(tickers)
         elif args.genial:
             resumo = coletar_genial(tickers)
