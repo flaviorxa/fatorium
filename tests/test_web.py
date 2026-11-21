@@ -1358,6 +1358,8 @@ def test_pagina_de_opcoes_mostra_cadeia_e_estrategias(cliente):
     assert "É uma estratégia só" in resposta.text
     assert "Ponta 1" in resposta.text
     assert "Ponta 2" in resposta.text
+    assert "investidoringles.com/estrategia-double-put-double-call-opcoes/" in resposta.text
+    assert "Para estudar" in resposta.text
     assert "Trava de baixa" in resposta.text
     assert "PETRL467" in resposta.text
 
