@@ -52,6 +52,18 @@ def volatilidade_implicita(
     return (baixo + alto) / 2
 
 
+def volatilidade_realizada(fechamentos: list[float], janela: int = 21) -> float | None:
+    """Vol. realizada anualizada (%) a partir dos fechamentos, em ordem crescente."""
+
+    precos = [p for p in fechamentos if p and p > 0][-(janela + 1) :]
+    if len(precos) < janela + 1:
+        return None
+    retornos = [math.log(precos[i] / precos[i - 1]) for i in range(1, len(precos))]
+    media = sum(retornos) / len(retornos)
+    variancia = sum((r - media) ** 2 for r in retornos) / (len(retornos) - 1)
+    return math.sqrt(variancia * 252) * 100
+
+
 def _dias(vencimento: str, referencia: date) -> int:
     try:
         return (date.fromisoformat(f"{vencimento[:4]}-{vencimento[4:6]}-{vencimento[6:]}") - referencia).days

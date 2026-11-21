@@ -775,6 +775,40 @@ def ultima_coleta() -> dict[str, Any] | None:
     return _dict(linha) if linha is not None else None
 
 
+def fechamentos_recentes(ticker: str, limite: int = 22) -> list[float]:
+    """Fechamentos mais recentes primeiro (para vol. realizada e preço atual)."""
+
+    with db.conectar() as conn:
+        linhas = conn.execute(
+            "SELECT fechamento FROM cotacoes WHERE ticker = ? ORDER BY data DESC LIMIT ?",
+            (ticker, limite),
+        ).fetchall()
+    return [float(linha["fechamento"]) for linha in linhas if linha["fechamento"]]
+
+
+def ranking_opcoes(data_ref: str, limite: int = 12) -> list[dict[str, Any]]:
+    """Ativos com mais volume de opções no dia (quem tem liquidez para operar)."""
+
+    with db.conectar() as conn:
+        linhas = conn.execute(
+            """
+            SELECT substr(a.ticker, 1, 4) AS raiz,
+                   MAX(a.ticker) AS ticker,
+                   MAX(a.nome) AS nome,
+                   COUNT(*) AS series,
+                   SUM(o.volume) AS volume
+              FROM opcoes o
+              JOIN ativos a ON substr(a.ticker, 1, 4) = o.raiz
+             WHERE o.data = ? AND a.classe = 'acao_b3' AND o.volume > 0
+             GROUP BY raiz
+             ORDER BY volume DESC
+             LIMIT ?
+            """,
+            (data_ref, limite),
+        ).fetchall()
+    return [_dict(linha) for linha in linhas]
+
+
 def data_opcoes() -> str | None:
     """Última data com opções gravadas (COTAHIST)."""
 
@@ -801,15 +835,32 @@ def ativos_com_opcoes(data_ref: str) -> list[str]:
     return [linha["ticker"] for linha in linhas]
 
 
-def opcoes_de(ticker: str, data_ref: str) -> list[dict[str, Any]]:
-    """Séries de opções do ativo na data (a raiz são as 4 primeiras letras)."""
+def opcoes_da_raiz(raiz: str, data_ref: str) -> list[dict[str, Any]]:
+    """Séries de opções da raiz (4 primeiras letras do ticker) na data."""
 
     with db.conectar() as conn:
         linhas = conn.execute(
             "SELECT * FROM opcoes WHERE raiz = ? AND data = ?",
-            (ticker[:4], data_ref),
+            (raiz[:4], data_ref),
         ).fetchall()
     return [_dict(linha) for linha in linhas]
+
+
+def opcoes_de(ticker: str, data_ref: str) -> list[dict[str, Any]]:
+    """Séries de opções do ativo na data (a raiz são as 4 primeiras letras)."""
+
+    return opcoes_da_raiz(ticker[:4], data_ref)
+
+
+def tickers_da_raiz(raiz: str) -> list[str]:
+    """Ativos do universo que compartilham a raiz (BPAC5 e BPAC11, PETR3 e PETR4)."""
+
+    with db.conectar() as conn:
+        linhas = conn.execute(
+            "SELECT ticker FROM ativos WHERE substr(ticker, 1, 4) = ? AND classe = 'acao_b3' ORDER BY ticker",
+            (raiz[:4],),
+        ).fetchall()
+    return [linha["ticker"] for linha in linhas]
 
 
 def valor_item(item: dict[str, Any], chave: str) -> Any:

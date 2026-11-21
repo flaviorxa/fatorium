@@ -1904,6 +1904,52 @@ def pagina_opcoes(request: Request) -> HTMLResponse:
         escolhido = ativos[0] if ativos else ""
 
     analise: dict[str, Any] | None = None
+    onde_operar: list[dict[str, Any]] = []
+    if data_ref:
+        for linha in consultas.ranking_opcoes(data_ref):
+            raiz = linha["raiz"]
+            cadeia = consultas.opcoes_da_raiz(raiz, data_ref)
+            if not cadeia:
+                continue
+            # A raiz pode ter mais de uma classe (BPAC5 x BPAC11): fica com o
+            # ativo cujo preço está mais perto da mediana dos strikes da cadeia.
+            mediana_strike = sorted(item["strike"] for item in cadeia)[len(cadeia) // 2]
+            ticker, precos = "", []
+            for candidato in consultas.tickers_da_raiz(raiz):
+                fechamentos = consultas.fechamentos_recentes(candidato)
+                if not fechamentos:
+                    continue
+                if not precos or abs(fechamentos[0] - mediana_strike) < abs(precos[0] - mediana_strike):
+                    ticker, precos = candidato, fechamentos
+            if not precos:
+                continue
+            avaliacao = opcoes_motor.avaliar(
+                precos[0], cadeia, date.fromisoformat(data_ref)
+            )
+            iv = avaliacao["iv_mediana"]
+            realizada = opcoes_motor.volatilidade_realizada(list(reversed(precos)))
+            iv_pct = iv * 100 if iv else None
+            diferenca = iv_pct - realizada if iv_pct is not None and realizada is not None else None
+            if diferenca is None:
+                leitura = "sem série fora do dinheiro líquida"
+            elif diferenca >= 3:
+                leitura = "prêmio caro: favorece vender"
+            elif diferenca <= -3:
+                leitura = "prêmio barato: favorece comprar"
+            else:
+                leitura = "na média"
+            onde_operar.append(
+                {
+                    "ticker": ticker,
+                    "nome": linha.get("nome"),
+                    "series": linha.get("series") or 0,
+                    "volume": linha.get("volume") or 0,
+                    "iv": iv_pct,
+                    "realizada": realizada,
+                    "diferenca": diferenca,
+                    "leitura": leitura,
+                }
+            )
     if escolhido and data_ref:
         dados_ativo = consultas.carregar_ativo(escolhido)
         ultima = (dados_ativo or {}).get("ultima") or {}
@@ -1929,6 +1975,7 @@ def pagina_opcoes(request: Request) -> HTMLResponse:
             ativos=ativos,
             escolhido=escolhido,
             analise=analise,
+            onde_operar=onde_operar,
         ),
     )
 

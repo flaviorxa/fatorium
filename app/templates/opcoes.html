@@ -84,6 +84,61 @@
   {{ analise.cadeia|length }} séries com volume ≥ R$ 300 mil.
 </p>
 
+<section aria-labelledby="onde">
+  <h2 id="onde">Onde vale ficar de olho</h2>
+  <p class="ajuda">
+    As ações com <strong>mais volume de opções</strong> no último pregão — sem
+    liquidez, o spread do book come o prêmio. A coluna “leitura” compara a
+    volatilidade implícita (o que o mercado está pagando) com a volatilidade
+    realizada de 21 dias (o quanto a ação realmente anda):
+    <strong>implícita acima da realizada</strong> indica prêmio caro, cenário
+    melhor para <em>vender</em> opção; <strong>abaixo</strong> indica opção
+    barata, cenário melhor para <em>comprar</em>. Clique no ticker para abrir a
+    cadeia completa. Atenção: um pregão extremo (como a queda de 13,9% do
+    Ibovespa em 26/10/2026) infla a vol. realizada pelos 21 pregões seguintes —
+    nesse período a leitura “prêmio barato” reflete o susto recente, não uma
+    oportunidade estrutural.
+  </p>
+  <h3>Critérios usados (nesta ordem)</h3>
+  <ul class="ajuda">
+    <li><strong>1. Volume financeiro de opções no dia.</strong> Soma de todas as séries do ativo no COTAHIST. É o primeiro filtro porque sem liquidez o spread do book come o prêmio. O ranking é ordenado por esse valor (do maior para o menor); empate desempata pelo ticker.</li>
+    <li><strong>2. Séries que realmente negociaram.</strong> Só contam séries com volume ≥ R$ 300 mil, pelo menos 100 contratos negociados e ticker padrão — série ajustada (ex.: <code>PETRK429W4</code>) e série sem negócio no dia ficam fora, porque o preço delas distorce qualquer conta.</li>
+    <li><strong>3. Volatilidade implícita (IV) mediana.</strong> Calculada por Black-Scholes só nas séries <em>fora do dinheiro</em>, com a Selic de 15% ao ano e prazo em dias corridos/365. No curto prazo, é o que o mercado está cobrando para carregar o risco.</li>
+    <li><strong>4. Volatilidade realizada de 21 dias.</strong> Desvio-padrão dos retornos diários de fechamento dos últimos 21 pregões, anualizado por √252. É o quanto a ação <em>de fato</em> oscilou.</li>
+    <li><strong>5. IV − realizada.</strong> Acima de +3 pontos percentuais, o prêmio está caro (favorece vender); abaixo de −3, está barato (favorece comprar); entre os dois, fica “na média”. Abaixo de 3 pontos de diferença não há vantagem estatística clara.</li>
+    <li><strong>6. Corte.</strong> Aparecem os 12 ativos com maior volume. Um ativo pode ter volume alto e IV baixa: nesse caso ele é líquido para operar, mas não é onde o prêmio está melhor — as duas colunas precisam ser lidas juntas.</li>
+  </ul>
+
+  <div class="tabela-rolagem">
+    <table>
+      <thead>
+        <tr>
+          <th scope="col">Ativo</th>
+          <th scope="col" class="num">Séries com negócio</th>
+          <th scope="col" class="num">Volume (R$)</th>
+          <th scope="col" class="num">IV</th>
+          <th scope="col" class="num">Vol. realizada 21d</th>
+          <th scope="col" class="num">IV − realizada</th>
+          <th scope="col">Leitura</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for item in onde_operar %}
+        <tr>
+          <td><a href="/opcoes?ativo={{ item.ticker }}">{{ item.ticker }}</a>{% if item.nome %} <span class="muted">{{ item.nome }}</span>{% endif %}</td>
+          <td class="num">{{ formato.inteiro(item.series) }}</td>
+          <td class="num">{{ formato.inteiro(item.volume) }}</td>
+          <td class="num">{{ formato.percentual(item.iv) if item.iv else "—" }}</td>
+          <td class="num">{{ formato.percentual(item.realizada) if item.realizada else "—" }}</td>
+          <td class="num">{{ formato.percentual(item.diferenca, sinal=True) if item.diferenca is not none else "—" }}</td>
+          <td>{{ item.leitura }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
 <section aria-labelledby="cadeia">
   <h2 id="cadeia">Cadeia mais líquida</h2>
   <p class="ajuda">As {{ 20 if analise.otm|length > 20 else analise.otm|length }} séries <strong>fora do dinheiro</strong> mais negociadas (as que fazem sentido para vender prêmio). Prêmio = último negócio (ou meio do book, quando o spread é apertado); IV não aparece nas opções dentro do dinheiro porque o preço embute muito valor intrínseco.</p>
@@ -119,8 +174,27 @@
   </div>
 </section>
 
-<section aria-labelledby="coberta">
-  <h2 id="coberta">Double Call — venda coberta (dividendo sintético)</h2>
+<section aria-labelledby="double">
+  <h2 id="double">Double Put Double Call — renda nas duas pontas</h2>
+  <p class="ajuda">
+    <strong>É uma estratégia só, operada em duas frentes sobre o mesmo
+    patrimônio.</strong> O objetivo é transformar a carteira em uma fonte de
+    renda recorrente sem apostar na direção do mercado: de um lado você vende
+    calls sobre as ações que já tem; do outro, vende puts com o caixa que
+    ficaria parado. Os dois prêmios entram na conta, e nenhuma das pontas fica
+    descoberta.
+  </p>
+  <p class="ajuda">
+    O “double” não significa dobrar a aposta — significa usar <em>os dois ativos
+    da sua tesouraria</em>: a ação (que gera prêmio pela call) e o caixa (que
+    gera prêmio pela put e ainda rende CDI enquanto espera). O método fica
+    mais seguro quanto mais longe do preço atual você vende, porque diminui a
+    chance de ser exercido — e rende menos por isso. As duas tabelas abaixo
+    são as duas pontas da mesma operação; leia os dois lados juntos antes de
+    decidir.
+  </p>
+
+  <h3>Ponta 1 — Double Call: venda coberta (dividendo sintético)</h3>
   <p class="ajuda">
     Você já tem {{ analise.ativo }} e vende uma call com strike acima do preço
     atual. Recebe o prêmio agora; se a ação ficar abaixo do strike até o
@@ -163,10 +237,8 @@
       </tbody>
     </table>
   </div>
-</section>
 
-<section aria-labelledby="put">
-  <h2 id="put">Double Put — comprar mais barato (put com caixa reservado)</h2>
+  <h3>Ponta 2 — Double Put: comprar mais barato (put com caixa reservado)</h3>
   <p class="ajuda">
     Você quer {{ analise.ativo }} mais barato, então vende uma put com strike
     abaixo do preço atual e deixa o dinheiro reservado (num CDB de liquidez

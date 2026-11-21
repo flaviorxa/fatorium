@@ -1354,8 +1354,10 @@ def test_pagina_de_opcoes_mostra_cadeia_e_estrategias(cliente):
     resposta = cliente.get("/opcoes?ativo=PETR4")
 
     assert resposta.status_code == 200
-    assert "Double Call" in resposta.text
-    assert "Double Put" in resposta.text
+    assert "Double Put Double Call" in resposta.text
+    assert "É uma estratégia só" in resposta.text
+    assert "Ponta 1" in resposta.text
+    assert "Ponta 2" in resposta.text
     assert "Trava de baixa" in resposta.text
     assert "PETRL467" in resposta.text
 
@@ -1377,5 +1379,38 @@ def test_botao_de_opcoes_dispara_a_coleta(monkeypatch, tmp_path):
 
     assert resposta.status_code == 303
     assert chamadas == ["opcoes"]
+
+def test_onde_operar_usa_a_classe_certa_da_raiz(monkeypatch, tmp_path):
+    """BPAC5 e BPAC11 dividem a raiz BPAC; a cadeia é da unit (strikes ~60)."""
+
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "invest.db")
+    hoje = date.today()
+    venc = (hoje + timedelta(days=30)).strftime("%Y%m%d")
+    with db.conectar() as conn:
+        for ticker, nome, preco in (("BPAC5", "BTG PN", 22.0), ("BPAC11", "BTG UNT", 60.0)):
+            conn.execute(
+                "INSERT INTO ativos (ticker, nome, classe) VALUES (?, ?, 'acao_b3')",
+                (ticker, nome),
+            )
+            conn.execute(
+                "INSERT INTO cotacoes (ticker, data, fechamento) VALUES (?, ?, ?)",
+                (ticker, hoje.isoformat(), preco),
+            )
+        for ticker, strike in (("BPACC600", 60.0), ("BPACC620", 62.0)):
+            conn.execute(
+                "INSERT INTO opcoes (data, ticker, raiz, tipo, strike, vencimento,"
+                " ultimo, bid, ask, volume, quantidade)"
+                " VALUES (?, ?, 'BPAC', 'call', ?, ?, 1.0, 0, 0, 1000000, 500)",
+                (hoje.isoformat(), ticker, strike, venc),
+            )
+
+    with TestClient(app, headers=CABECALHO_TESTE) as cliente:
+        resposta = cliente.get("/opcoes")
+
+    assert resposta.status_code == 200
+    bloco = resposta.text.split('aria-labelledby="onde"')[1].split("</section>")[0]
+    assert "BPAC11" in bloco
+    assert "BPAC5<" not in bloco
+
 
 
