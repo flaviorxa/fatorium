@@ -146,6 +146,41 @@
             </tbody>
           </table>
         </div>
+      {% elif secao.estrategia == "dividendos_projetados" %}
+        <div class="tabela-rolagem">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col" class="num">Pos.</th>
+                <th scope="col">Ticker</th>
+                <th scope="col" class="num">DY projetado</th>
+                <th scope="col" class="num">DPA projetado</th>
+                <th scope="col" class="num">Preço-teto (Bazin)</th>
+                <th scope="col" class="num">Ano</th>
+                <th scope="col" class="num">Preço</th>
+                <th scope="col" class="num">DY atual</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for item in secao.itens %}
+                {% set dados = item.get("dados", {}) %}
+                <tr>
+                  <td class="num">{{ item.posicao }}</td>
+                  <td><a href="/ativos/{{ item.ticker }}">{{ item.ticker }}</a></td>
+                  <td class="num">{{ t.celula(formato.celula(dados.get("dy_projetado"), "percentual", motivo="sem projeção de dividendos na planilha do BTG")) }}</td>
+                  <td class="num">{{ t.celula(formato.celula(dados.get("dpa_projetado"), "moeda", motivo="sem projeção de dividendos na planilha do BTG")) }}</td>
+                  <td class="num">{{ t.celula(formato.celula(dados.get("preco_teto_projetado"), "moeda", motivo="sem DPA projetado para o preço-teto")) }}</td>
+                  <td class="num">{{ t.celula(formato.celula(dados.get("projecao_ano"), "texto", motivo="sem projeção de dividendos na planilha do BTG")) }}</td>
+                  <td class="num">{{ t.celula(formato.celula(dados.get("preco") or item.get("preco"), "moeda", motivo="sem cotação na fonte")) }}</td>
+                  <td class="num">{{ t.dy(dados.get("dy") or (item.get("indicadores") or {}).get("dy")) }}</td>
+                </tr>
+              {% else %}
+                <tr><td colspan="8">Ranking sem itens elegíveis.</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        <p class="ajuda">DY projetado = DPA projetado da planilha do BTG dividido pelo fechamento de hoje; preço-teto (Bazin) = DPA projetado ÷ 6%. Colunas e ranking iguais aos da página completa</p>
       {% else %}
         <div class="tabela-rolagem">
           <table>

@@ -178,3 +178,29 @@ def historico(
 
     limpo.attrs["avisos"] = avisos
     return limpo
+
+
+def funding(ticker: str) -> tuple[dict[str, Any], list[str]]:
+    """Funding rate do perpétuo em % por 8h (OKX, a mesma fonte do preço).
+
+    Positivo = longs pagam shorts (otimismo/alavancagem comprada). Nunca
+    levanta: em falha registra em ``falhas`` e devolve campos vazios.
+    """
+
+    simbolo = f"{par(ticker).split('-')[0]}-USDT-SWAP"
+    try:
+        dados = com_retry(
+            lambda: com_prazo(lambda: _get("public/funding-rate", instId=simbolo))
+        )
+        taxa = float(dados[0]["fundingRate"]) * 100
+    except Exception as exc:  # noqa: BLE001
+        falha = _falha(ticker, "funding", exc)
+        return {}, [falha.erro or "funding indisponível"]
+
+    return (
+        {
+            "funding_8h": round(taxa, 6),
+            "data_cotacao": dt.datetime.now(dt.timezone.utc).date().isoformat(),
+        },
+        [],
+    )

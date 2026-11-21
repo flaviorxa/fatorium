@@ -510,7 +510,7 @@ def test_estrutura_ativa_sem_magic_formula_duplicada(monkeypatch, tmp_path):
 
     assert "magic_formula_ev_ebit" not in rankings.ORDEM
     assert "magic_formula_ev_ebit" not in resultado
-    assert len(resultado) == 13
+    assert len(resultado) == 14
     assert rankings.estrategias_ativas() == rankings.ORDEM
 
     indice_magic = rankings.ORDEM.index("magic_formula")
@@ -784,3 +784,19 @@ def test_regularidade_proventos_ordena_por_meses_e_observa_recorrencia(
 
     fora = {item["ticker"]: item for item in dados["fora_da_lista"]}
     assert fora["DDDD3"]["motivo"] == "sem provento nos últimos 24 meses"
+
+
+def test_dividendos_projetados_ordena_por_dy_projetado(monkeypatch, tmp_path):
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "invest.db")
+    _inserir_ativo("PETR4", preco=40.0)
+    _inserir_ativo("VALE3", preco=80.0)
+    db.gravar_fundos("PETR4", "2026-11-15", {"dpa_proj_2027": 4.0}, "btg_planilha")
+    db.gravar_fundos("VALE3", "2026-11-15", {"dpa_proj_2027": 4.0}, "btg_planilha")
+    db.gravar_fundos("BBAS3", "2026-11-15", {"dpa_proj_2027": 9.0}, "btg_planilha")
+
+    dados = rankings.gerar_rankings()["dividendos_projetados"]
+
+    assert [item["ticker"] for item in dados["itens"]] == ["PETR4", "VALE3"]
+    assert dados["itens"][0]["dados"]["dy_projetado"] == pytest.approx(10.0)
+    assert dados["itens"][0]["dados"]["projecao_ano"] == 2027
+    assert dados["itens"][0]["dados"]["preco_teto_projetado"] == pytest.approx(4.0 / 0.06)

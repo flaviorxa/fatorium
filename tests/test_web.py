@@ -1263,3 +1263,71 @@ def test_lista_de_ativos_tem_coluna_dy_destacada(cliente):
 
     assert ">DY<" in pagina
     assert '<strong class="dy">5,00%</strong>' in pagina
+
+
+def _inserir_cripto(ticker: str = "BTC-BRL", mvrv: float = 1.19, funding: float = -0.00055):
+    db.upsert_ativo(ticker, nome="Bitcoin", classe="cripto", moeda="BRL", fonte="okx")
+    datas = pd.bdate_range("2024-01-01", periods=300)
+    fechamento = np.linspace(100_000.0, 389_332.0, len(datas))
+    db.gravar_cotacoes(
+        ticker,
+        pd.DataFrame(
+            {
+                "data": datas,
+                "abertura": fechamento,
+                "maxima": fechamento * 1.01,
+                "minima": fechamento * 0.99,
+                "fechamento": fechamento,
+                "volume": 7.0,
+            }
+        ),
+        "okx",
+    )
+    db.gravar_fundos(ticker, "2026-11-14", {"mvrv": mvrv}, "coinmetrics")
+    db.gravar_fundos(ticker, "2026-11-15", {"funding_8h": funding}, "okx")
+
+
+def test_pagina_de_cripto_mostra_o_medidor_e_esconde_blocos_de_acao(cliente):
+    _inserir_cripto()
+
+    resposta = cliente.get("/ativos/BTC-BRL")
+
+    assert resposta.status_code == 200
+    html = resposta.text
+    assert "Avaliação geral do ciclo" in html
+    assert "medidor-ponteiro" in html
+    assert "Acumular" in html
+    assert "2 de 2 indicadores" in html
+    assert "Demonstrações" not in html
+    assert "Dividend yield" not in html
+    assert "Consenso do mercado" not in html
+
+
+def test_pagina_do_ativo_mostra_dividendos_projetados(cliente):
+    db.gravar_fundos(
+        "PETR4", "2026-11-15", {"dpa_proj_2026": 6.0, "dpa_proj_2027": 7.2}, "btg_planilha"
+    )
+
+    resposta = cliente.get("/ativos/PETR4")
+
+    assert resposta.status_code == 200
+    assert "Dividendos projetados" in resposta.text
+    assert "2027" in resposta.text
+
+
+def test_ranking_dividendos_projetados_mostra_as_colunas_do_dashboard(cliente):
+    _inserir_ranking(
+        estrategia="dividendos_projetados",
+        dados_extra={
+            "dy_projetado": 18.0,
+            "dpa_projetado": 7.2,
+            "projecao_ano": 2027,
+        },
+    )
+
+    resposta = cliente.get("/rankings/dividendos_projetados")
+
+    assert resposta.status_code == 200
+    assert "DY projetado" in resposta.text
+    assert "Preço-teto (Bazin)" in resposta.text
+    assert "Ano da projeção" in resposta.text

@@ -41,6 +41,7 @@
           <span class="cartao-detalhe">sem cotação na fonte</span>
         {% endif %}
       </div>
+      {% if dados.ativo.classe != "cripto" %}
       <div class="cartao cartao-destaque">
         <span class="cartao-rotulo">Dividend yield</span>
         {% if dy_valor is not none %}
@@ -51,6 +52,7 @@
           <span class="cartao-detalhe">sem DY na fonte</span>
         {% endif %}
       </div>
+      {% endif %}
       <div class="cartao">
         <span class="cartao-rotulo">Variação no último dia</span>
         {% if dados.variacao_pct is not none %}
@@ -60,8 +62,14 @@
         {% endif %}
       </div>
       <div class="cartao">
-        <span class="cartao-rotulo">Volume</span>
-        <strong class="cartao-numero">{{ formato.inteiro(dados.ultima.volume if dados.ultima else none) or "N/A" }}</strong>
+        <span class="cartao-rotulo">Volume{% if dados.ativo.classe == "cripto" %} financeiro (quantidade × fechamento){% endif %}</span>
+        <strong class="cartao-numero">
+          {% if dados.ativo.classe == "cripto" %}
+            {{ formato.moeda(dados.ultima.volume * dados.ultima.fechamento if dados.ultima and dados.ultima.volume is not none else none) or "N/A" }}
+          {% else %}
+            {{ formato.inteiro(dados.ultima.volume if dados.ultima else none) or "N/A" }}
+          {% endif %}
+        </strong>
         <span class="cartao-detalhe">{{ data_cotacao }}</span>
       </div>
     </div>
@@ -101,6 +109,53 @@
   </section>
   {% endif %}
 
+  {% if avaliacao_cripto %}
+  <section aria-labelledby="bloco-avaliacao">
+    <h2 id="bloco-avaliacao">Avaliação geral do ciclo</h2>
+    {% if not avaliacao_cripto.disponivel %}
+      <p class="na" title="sem MVRV em fundamentos e sem funding coletado">N/A — sem MVRV nem funding coletados para este ativo.</p>
+    {% else %}
+      <div class="medidor-bloco">
+        <figure class="medidor">
+          <svg viewBox="0 0 320 178" role="img" aria-label="Avaliação geral {{ avaliacao_cripto.pontuacao_texto }} numa escala de menos 10 a mais 10: {{ avaliacao_cripto.rotulo }}">
+            {% for arco in avaliacao_cripto.arcos %}
+              <path class="medidor-zona medidor-zona--{{ arco.zona }}" d="{{ arco.d }}"></path>
+            {% endfor %}
+            <line class="medidor-ponteiro" x1="160" y1="150" x2="160" y2="60" transform="rotate({{ avaliacao_cripto.angulo }} 160 150)"></line>
+            <circle class="medidor-eixo" cx="160" cy="150" r="6"></circle>
+            <text class="medidor-extremo" x="20" y="176">venda</text>
+            <text class="medidor-extremo" x="300" y="176" text-anchor="end">compra</text>
+          </svg>
+          <figcaption>
+            <strong class="medidor-rotulo">{{ avaliacao_cripto.rotulo }}</strong>
+            <span class="medidor-pontos">{{ avaliacao_cripto.pontuacao_texto }} de −10 a +10</span>
+            <span class="medidor-cobertura">{{ avaliacao_cripto.cobertura }}</span>
+          </figcaption>
+        </figure>
+        <div class="medidor-componentes">
+          <div class="tabela-rolagem">
+            <table>
+              <thead><tr><th scope="col">Indicador</th><th scope="col" class="num">Valor</th><th scope="col" class="num">Pontos</th><th scope="col">Leitura</th><th scope="col">Data</th></tr></thead>
+              <tbody>
+                {% for componente in avaliacao_cripto.componentes %}
+                  <tr>
+                    <td>{{ componente.nome }} <span class="ajuda">peso {{ componente.peso }}</span></td>
+                    <td class="num">{{ componente.valor_texto }}</td>
+                    <td class="num">{{ componente.pontos_texto }}</td>
+                    <td>{{ componente.leitura }}</td>
+                    <td>{{ componente.data or "N/A" }}</td>
+                  </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+          <p class="ajuda">Positivo é barato (compra), negativo é caro (venda). Cada indicador vale de −5 (caro) a +5 (barato); a nota é a média ponderada deles (MVRV ×2, funding ×1) reescalada para −10 a +10, por isso não é a soma dos pontos da tabela. Não entram open interest nem contagem de dias de ciclo.</p>
+        </div>
+      </div>
+    {% endif %}
+  </section>
+  {% endif %}
+
   <section aria-labelledby="bloco-cotacao">
     <h2 id="bloco-cotacao">Cotação</h2>
     <p class="ajuda">Data de referência: {{ data_cotacao or "N/A" }}.</p>
@@ -119,8 +174,14 @@
             <td>{{ data_cotacao or "N/A" }}</td>
           </tr>
           <tr>
-            <td>Volume</td>
-            <td class="num">{{ formato.inteiro(dados.ultima.volume if dados.ultima else none) or "N/A" }}</td>
+            <td>Volume{% if dados.ativo.classe == "cripto" %} financeiro (quantidade × fechamento){% endif %}</td>
+            <td class="num">
+              {% if dados.ativo.classe == "cripto" %}
+                {{ formato.moeda(dados.ultima.volume * dados.ultima.fechamento if dados.ultima and dados.ultima.volume is not none else none) or "N/A" }}
+              {% else %}
+                {{ formato.inteiro(dados.ultima.volume if dados.ultima else none) or "N/A" }}
+              {% endif %}
+            </td>
             <td>{{ data_cotacao or "N/A" }}</td>
           </tr>
         </tbody>
@@ -160,6 +221,31 @@
   </section>
   {% endif %}
 
+  {% if projecoes %}
+  <section aria-labelledby="bloco-projecoes">
+    <h2 id="bloco-projecoes">Dividendos projetados</h2>
+    <p class="ajuda">Projeção da planilha do Stock Guide do BTG recebida em {{ projecoes.data_ref or "N/A" }}. O DY é o DPA projetado dividido pelo fechamento de {{ data_cotacao or "hoje" }}; quando a planilha publica só o DY, o dividendo por ação é esse DY aplicado ao mesmo fechamento.</p>
+    <div class="tabela-rolagem">
+      <table>
+        <thead><tr><th scope="col" class="num">Ano</th><th scope="col" class="num">DPA projetado</th><th scope="col" class="num">DY no preço de hoje</th><th scope="col" class="num">Variação do DPA</th></tr></thead>
+        <tbody>
+          {% for p in projecoes.anos %}
+            <tr>
+              <td class="num">{{ p.ano }}</td>
+              <td class="num">{{ formato.moeda(p.dpa) or "N/A" }}</td>
+              <td class="num">
+                {% if p.dy is none %}<span class="na" title="sem DPA projetado e sem DY na planilha">N/A</span>{% else %}<strong class="dy">{{ formato.percentual(p.dy, casas=1) }}</strong>{% endif %}
+              </td>
+              <td class="num">{{ formato.percentual(p.variacao_pct, casas=1, sinal=True) or "—" }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+  {% endif %}
+
+  {% if dados.ativo.classe != "cripto" %}
   <section aria-labelledby="bloco-demonstracoes">
     <h2 id="bloco-demonstracoes">Demonstrações</h2>
     <p class="ajuda">Data de referência do bloco: {{ data_fundamentos or "N/A" }}. Cada indicador mostra a fonte e a data do próprio campo.</p>
@@ -255,6 +341,7 @@
       </p>
     {% endif %}
   </section>
+  {% endif %}
 
 {% elif aba == "lista" %}
   <section aria-labelledby="porque">

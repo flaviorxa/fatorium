@@ -11,8 +11,10 @@ import pandas as pd
 from app import config as app_config
 from app import db
 from app.motor import estrategias, tecnicos
+from app.motor.valuation import bazin
 from app.motor.indicadores import (
     avaliar_fundamentalista,
+    projecoes_dividendos,
     regularidade_proventos_24m,
     retorno_total_12m,
 )
@@ -41,6 +43,7 @@ ORDEM = (
     "graham",
     "bazin",
     "dividendos",
+    "dividendos_projetados",
     "regularidade_proventos",
     "qualidade",
     "trend_template",
@@ -354,6 +357,7 @@ SEMANTICA_PONTUACAO = {
     "graham": "maior é melhor",
     "bazin": "maior é melhor",
     "dividendos": "maior é melhor",
+    "dividendos_projetados": "DY projetado sobre o preço de hoje (maior é melhor)",
     "regularidade_proventos": "meses com provento em 24 (maior é melhor)",
     "qualidade": "maior é melhor",
     "trend_template": "maior é melhor",
@@ -371,6 +375,7 @@ DESEMPATE = {
     "graham": "pl_pvp menor e, por último, ticker",
     "bazin": "mediana de dividendos maior e, por último, ticker",
     "dividendos": "dy maior e, por último, ticker",
+    "dividendos_projetados": "DPA projetado maior e, por último, ticker",
     "regularidade_proventos": "pagamentos em 24m desc e, por último, ticker",
     "qualidade": "roic maior e, por último, ticker",
     "trend_template": "distancia_maxima_52s menor e, por último, ticker",
@@ -405,6 +410,11 @@ def _chave_merito(estrategia: str, item: dict[str, Any]) -> tuple[Any, ...]:
         return (_ordem_maior(dados.get("dy")),)
     if estrategia == "dividendos":
         return (_ordem_maior(dados.get("dy")),)
+    if estrategia == "dividendos_projetados":
+        return (
+            _ordem_maior(dados.get("dy_projetado")),
+            _ordem_maior(dados.get("dpa_projetado")),
+        )
     if estrategia == "regularidade_proventos":
         return (_ordem_maior(dados.get("proventos_24m_qtd")),)
     if estrategia == "qualidade":
@@ -647,7 +657,7 @@ def classes_da_estrategia(estrategia: str) -> set[str]:
         nome = str(estrategia or "").strip().lower()
     if nome in {"fiis", "fiis_ltm"}:
         return {"fii"}
-    if nome == "regularidade_proventos":
+    if nome in {"regularidade_proventos", "dividendos_projetados"}:
         return {"acao_b3"}
     if nome == "etfs":
         return {"etf"}
@@ -778,6 +788,46 @@ def gerar_rankings() -> dict[str, dict[str, list[dict[str, Any]]]]:
             resultados["fiis_ltm"].append(
                 _item(base, resultado_ltm, "fiis_ltm")
             )
+        if classe in classes_da_estrategia("dividendos_projetados"):
+            preco_base = _numero(base.get("preco"))
+            projecao = projecoes_dividendos(base, preco_base)
+            primeira = projecao.get("primeira") if preco_base else None
+            elegivel_proj = primeira is not None
+            resultados["dividendos_projetados"].append(
+                _item(
+                    base,
+                    {
+                        "elegivel": elegivel_proj,
+                        "pontuacao": primeira["dy"] if elegivel_proj else None,
+                        "aprovados": ["projecao_dividendos"] if elegivel_proj else [],
+                        "reprovados": [],
+                        "indisponiveis": []
+                        if elegivel_proj
+                        else ["projecao_dividendos"],
+                        "motivos": {
+                            "projecao_dividendos": (
+                                f"projeção de {primeira['ano']} na planilha do BTG"
+                                if elegivel_proj
+                                else "sem projeção de dividendos na planilha do BTG"
+                            )
+                        },
+                        "data_ref": base.get("data_ref"),
+                        "dados": {
+                            "dy_projetado": primeira["dy"] if elegivel_proj else None,
+                            "dpa_projetado": primeira["dpa"]
+                            if elegivel_proj
+                            else None,
+                            "preco_teto_projetado": bazin(
+                                primeira["dpa"] if elegivel_proj else None
+                            ),
+                            "projecao_ano": primeira["ano"] if elegivel_proj else None,
+                            "dy": base.get("dy"),
+                        },
+                    },
+                    "dividendos_projetados",
+                )
+            )
+
         if classe in classes_da_estrategia("etfs"):
             resultado = estrategias.avaliar_etf(base, config)
             resultados["etfs"].append(_item(base, resultado, "etfs"))

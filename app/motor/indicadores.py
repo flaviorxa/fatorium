@@ -7,6 +7,7 @@ inventar um número.
 from __future__ import annotations
 
 import math
+import re
 from datetime import date, timedelta
 from typing import Any
 
@@ -587,3 +588,169 @@ def avaliar_fundamentalista(
         "upside_pct": upside_alvo,
         "alvo_classe_duvidosa": alvo_duvidoso,
     }
+
+
+# Bandas fixas do MVRV (razão) -> pontos de -5 (caro) a +5 (barato). São as
+# leituras históricas usuais (abaixo de 1 = capitulação, acima de 3,7 =
+# euforia), não um modelo ajustado.
+FAIXAS_MVRV: tuple[tuple[float, int, str], ...] = (
+    (1.0, 5, "abaixo de 1,0 — preço abaixo do custo médio de todos os holders"),
+    (1.5, 4, "entre 1,0 e 1,5 — zona histórica de acumulação"),
+    (2.0, 2, "entre 1,5 e 2,0 — abaixo do valor justo"),
+    (3.0, 0, "entre 2,0 e 3,0 — valor justo de bull market"),
+    (3.7, -3, "entre 3,0 e 3,7 — zona de distribuição"),
+    (math.inf, -5, "acima de 3,7 — euforia de topo de ciclo"),
+)
+
+# Funding em % por 8h -> pontos. Mesmas faixas que o mercado usa para
+# alavancagem: negativo extremo é pânico de shorts, positivo extremo é
+# superalavancagem comprada.
+FAIXAS_FUNDING: tuple[tuple[float, int, str], ...] = (
+    (-0.05, 5, "abaixo de -0,05% — pânico de shorts"),
+    (0.0, 2, "entre -0,05% e 0 — shorts dominam sem extremo"),
+    (0.01, 0, "entre 0 e +0,01% — mercado equilibrado"),
+    (0.05, -1, "entre +0,01% e +0,05% — longs pagando, otimismo"),
+    (0.1, -3, "entre +0,05% e +0,1% — euforia de longs alavancados"),
+    (math.inf, -5, "acima de +0,1% — mercado superalavancado"),
+)
+
+PESO_MVRV = 2
+PESO_FUNDING = 1
+
+
+def _classificar(valor: float, faixas: tuple[tuple[float, int, str], ...]) -> tuple[int, str]:
+    for limite, pontos, leitura in faixas:
+        if valor < limite:
+            return pontos, leitura
+    return faixas[-1][1], faixas[-1][2]
+
+
+def avaliar_cripto(
+    mvrv: float | None, funding_8h: float | None
+) -> dict[str, Any]:
+    """Nota de contexto de ciclo de -10 (caro) a +10 (barato).
+
+    Positivo = barato/compra, negativo = caro/venda. O MVRV pesa o dobro do
+    funding: um é contexto de ciclo, o outro é humor de curto prazo. Se um dos
+    dois falta, a nota usa só o disponível e a cobertura vai dita no retorno.
+    """
+
+    componentes: list[dict[str, Any]] = []
+    if mvrv is not None:
+        pontos, leitura = _classificar(float(mvrv), FAIXAS_MVRV)
+        componentes.append(
+            {
+                "nome": "MVRV",
+                "peso": PESO_MVRV,
+                "pontos": pontos,
+                "leitura": leitura,
+                "valor": float(mvrv),
+            }
+        )
+    if funding_8h is not None:
+        pontos, leitura = _classificar(float(funding_8h), FAIXAS_FUNDING)
+        componentes.append(
+            {
+                "nome": "Funding",
+                "peso": PESO_FUNDING,
+                "pontos": pontos,
+                "leitura": leitura,
+                "valor": float(funding_8h),
+            }
+        )
+    if not componentes:
+        return {"disponivel": False, "componentes": []}
+
+    soma_pesos = sum(item["peso"] for item in componentes)
+    media = sum(item["pontos"] * item["peso"] for item in componentes) / soma_pesos
+    pontuacao = max(-10, min(10, int(round(media * 2))))
+
+    if pontuacao >= 6:
+        rotulo, zona = "Acumular", "compra"
+    elif pontuacao >= 2:
+        rotulo, zona = "Leve compra", "compra"
+    elif pontuacao > -2:
+        rotulo, zona = "Neutro", "neutro"
+    elif pontuacao > -6:
+        rotulo, zona = "Leve venda", "venda"
+    else:
+        rotulo, zona = "Distribuir", "venda"
+
+    return {
+        "disponivel": True,
+        "pontuacao": pontuacao,
+        "rotulo": rotulo,
+        "zona": zona,
+        "componentes": componentes,
+        "cobertura": f"{len(componentes)} de 2 indicadores",
+        "angulo": pontuacao * 9,
+    }
+
+
+_ANO_PROJECAO = re.compile(r"^(dpa|dy)_proj_(\d{4})$")
+
+
+def projecoes_dividendos(
+    campos: dict[str, Any], preco: float | None = None
+) -> dict[str, Any]:
+    """Projeções anuais de dividendos gravadas pela planilha do BTG.
+
+    Devolve ``{"anos": [...], "primeira": {...} | None}``. Cada ano traz ``ano``,
+    ``dpa`` (R$/ação projetado), ``dy`` (o DPA dividido pelo ``preco`` de hoje;
+    se não houver preço, o DY que a planilha publicou), ``dy_fonte`` e
+    ``variacao_pct`` do DPA contra o ano anterior.
+    """
+
+    por_ano: dict[int, dict[str, Any]] = {}
+    for chave, valor in campos.items():
+        achado = _ANO_PROJECAO.match(str(chave))
+        if not achado:
+            continue
+        numero = _numero(valor)
+        if numero is None:
+            continue
+        tipo, ano = achado.group(1), int(achado.group(2))
+        por_ano.setdefault(ano, {})[tipo] = numero
+
+    anos: list[dict[str, Any]] = []
+    anterior: float | None = None
+    for ano in sorted(por_ano):
+        item = por_ano[ano]
+        dpa = item.get("dpa")
+        dy_fonte = item.get("dy")
+        dy = dpa / preco * 100 if dpa is not None and preco else None
+        if dy is None:
+            dy = dy_fonte
+        derivado = False
+        if dpa is None and dy is not None and preco:
+            # O guia do BTG publica só o DY: o R$/ação sai do DY aplicado ao
+            # fechamento de hoje, e não de uma projeção da casa.
+            dpa = dy / 100 * preco
+            derivado = True
+        variacao = None
+        if dpa is not None and anterior is not None and anterior > 0:
+            variacao = (dpa / anterior - 1) * 100
+        anos.append(
+            {
+                "ano": ano,
+                "dpa": dpa,
+                "dy": dy,
+                "dy_fonte": dy_fonte,
+                "dpa_derivado": derivado,
+                "variacao_pct": variacao,
+            }
+        )
+        if dpa is not None:
+            anterior = dpa
+
+    # A projeção que interessa é a do primeiro exercício AINDA À FRENTE: o
+    # guia publica o ano corrente e o seguinte, e em novembro o "2026E" já
+    # está no preço. Sem ano à frente, cai no primeiro que existir.
+    ano_atual = date.today().year
+    primeira = next(
+        (item for item in anos if item["ano"] > ano_atual and item["dy"] is not None),
+        None,
+    )
+    if primeira is None:
+        primeira = next((item for item in anos if item["dy"] is not None), None)
+    return {"anos": anos, "primeira": primeira}

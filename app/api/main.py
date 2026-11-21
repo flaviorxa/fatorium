@@ -7,6 +7,7 @@ import csv
 import io
 import json
 import logging
+import math
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Iterator
 from urllib.parse import parse_qs, urlencode
@@ -38,6 +39,7 @@ from app.motor import (
     backtest,
     consolidado,
     estrategias,
+    indicadores,
     rankings,
     screening,
     tecnicos,
@@ -950,6 +952,10 @@ ROTULOS_COLUNAS: dict[str, str] = {
     "pl": "P/L",
     "pvp": "P/VP",
     "dy": "DY",
+    "dy_projetado": "DY projetado",
+    "dpa_projetado": "DPA projetado",
+    "preco_teto_projetado": "Preço-teto (Bazin)",
+    "projecao_ano": "Ano da projeção",
     "roe": "ROE",
     "roic": "ROIC",
     "margem_liquida": "Margem líquida",
@@ -1005,6 +1011,10 @@ TIPOS_COLUNAS: dict[str, str] = {
     "ultima_data": "data",
     "variacao_pct": "percentual",
     "dy": "percentual",
+    "dy_projetado": "percentual",
+    "dpa_projetado": "moeda",
+    "preco_teto_projetado": "moeda",
+    "projecao_ano": "texto",
     "roe": "percentual",
     "roic": "percentual",
     "margem_liquida": "percentual",
@@ -1034,6 +1044,10 @@ MOTIVOS_COLUNAS: dict[str, str] = {
     "pl": "LPA menor ou igual a zero, ou ausente na fonte",
     "pvp": "VPA ausente ou não positivo",
     "dy": "sem provento por ação nos últimos 12 meses",
+    "dy_projetado": "sem projeção de dividendos na planilha do BTG",
+    "dpa_projetado": "sem projeção de dividendos na planilha do BTG",
+    "preco_teto_projetado": "sem DPA projetado para o preço-teto",
+    "projecao_ano": "sem projeção de dividendos na planilha do BTG",
     "roe": "lucro ou patrimônio líquido ausente/não positivo",
     "roic": "capital investido ausente",
     "margem_liquida": "receita ou lucro ausentes",
@@ -1442,6 +1456,26 @@ def pagina_rankings(request: Request) -> HTMLResponse:
                 "/rankings",
                 {},
             )
+        if not cols_param and recente["estrategia"] == "dividendos_projetados":
+            colunas_secao = _colunas_com_links(
+                [
+                    _definicao_coluna(chave)
+                    for chave in (
+                        "posicao",
+                        "ticker",
+                        "dy_projetado",
+                        "dpa_projetado",
+                        "preco_teto_projetado",
+                        "projecao_ano",
+                        "preco",
+                        "dy",
+                    )
+                ],
+                ordem,
+                direcao,
+                "/rankings",
+                {},
+            )
         secoes.append(
             {
                 "estrategia": recente["estrategia"],
@@ -1515,6 +1549,17 @@ def pagina_ranking(request: Request, estrategia: str) -> HTMLResponse:
             "retorno_total_12m_pct",
             "valorizacao_12m_pct",
             "proventos_12m_pct",
+            "dy",
+        ]
+    if estrategia == "dividendos_projetados":
+        padrao = [
+            "posicao",
+            "ticker",
+            "dy_projetado",
+            "dpa_projetado",
+            "preco_teto_projetado",
+            "projecao_ano",
+            "preco",
             "dy",
         ]
     if estrategia == "regularidade_proventos":
@@ -2553,6 +2598,89 @@ def _contexto_estimativas(dados: dict[str, Any]) -> dict[str, Any] | None:
     }
 
 
+def _ponto_medidor(pontuacao: float, raio: float = 120.0) -> tuple[float, float]:
+    """Coordenada do mostrador: pontuação -10 na esquerda, +10 na direita."""
+
+    angulo = math.radians(90 - pontuacao * 9)
+    return 160 + raio * math.cos(angulo), 150 - raio * math.sin(angulo)
+
+
+def _arcos_medidor() -> list[dict[str, str]]:
+    """Três faixas do mostrador: ±3,33 separam compra, neutro e venda."""
+
+    terco = 10 / 3
+    arcos = []
+    for inicio, fim, zona in (
+        (-10.0, -terco, "venda"),
+        (-terco, terco, "neutro"),
+        (terco, 10.0, "compra"),
+    ):
+        x1, y1 = _ponto_medidor(inicio)
+        x2, y2 = _ponto_medidor(fim)
+        arcos.append(
+            {
+                "d": f"M {x1:.1f} {y1:.1f} A 120 120 0 0 1 {x2:.1f} {y2:.1f}",
+                "zona": zona,
+            }
+        )
+    return arcos
+
+
+def _contexto_cripto(dados: dict[str, Any]) -> dict[str, Any] | None:
+    """Avaliação de ciclo da cripto (MVRV + funding) e os arcos do medidor."""
+
+    if dados["ativo"].get("classe") != "cripto":
+        return None
+
+    detalhes = dados["fundamentos"].get("detalhes") or {}
+
+    def _campo(nome: str) -> tuple[float | None, str | None]:
+        info = detalhes.get(nome) or {}
+        return (
+            formato.converter_numero(info.get("valor")),
+            formato.data_br(info.get("data_ref")),
+        )
+
+    mvrv, mvrv_data = _campo("mvrv")
+    funding, funding_data = _campo("funding_8h")
+    avaliacao = indicadores.avaliar_cripto(mvrv, funding)
+    if not avaliacao.get("disponivel"):
+        return avaliacao
+
+    for componente in avaliacao["componentes"]:
+        if componente["nome"] == "MVRV":
+            componente["valor_texto"] = formato.numero(componente["valor"], 2) or "N/A"
+            componente["data"] = mvrv_data
+        else:
+            componente["valor_texto"] = (
+                formato.percentual(componente["valor"], 4, sinal=True) or "N/A"
+            )
+            componente["data"] = funding_data
+        componente["pontos_texto"] = f"{componente['pontos']:+d}"
+
+    avaliacao["pontuacao_texto"] = f"{avaliacao['pontuacao']:+d}"
+    avaliacao["arcos"] = _arcos_medidor()
+    return avaliacao
+
+
+def _contexto_projecoes(dados: dict[str, Any]) -> dict[str, Any] | None:
+    """Projeções de dividendos da planilha do BTG para a página do ativo."""
+
+    campos = dados["fundamentos"].get("campos") or {}
+    preco = dados["ultima"]["fechamento"] if dados["ultima"] else None
+    projecao = indicadores.projecoes_dividendos(campos, preco)
+    if not projecao["anos"]:
+        return None
+    detalhes = dados["fundamentos"].get("detalhes") or {}
+    datas = [
+        str(info["data_ref"])
+        for campo, info in detalhes.items()
+        if campo.startswith(("dpa_proj_", "dy_proj_")) and info.get("data_ref")
+    ]
+    projecao["data_ref"] = formato.data_br(max(datas)) if datas else None
+    return projecao
+
+
 @app.get("/ativos/{ticker}", response_class=HTMLResponse)
 def pagina_ativo(request: Request, ticker: str) -> HTMLResponse:
     dados = consultas.carregar_ativo(ticker)
@@ -2683,6 +2811,8 @@ def pagina_ativo(request: Request, ticker: str) -> HTMLResponse:
         detalhes_fundamentos,
         dados["ultima"]["fechamento"] if dados["ultima"] else None,
     )
+    avaliacao_cripto = _contexto_cripto(dados)
+    projecoes = _contexto_projecoes(dados)
 
     return templates.TemplateResponse(
         request=request,
@@ -2700,6 +2830,8 @@ def pagina_ativo(request: Request, ticker: str) -> HTMLResponse:
             linhas_demonstracoes=linhas_demonstracoes,
             linhas_proventos=linhas_proventos,
             consenso=consenso,
+            avaliacao_cripto=avaliacao_cripto,
+            projecoes=projecoes,
             estimativas=_contexto_estimativas(dados),
             links_externos=links.links_externos(
                 dados["ativo"]["ticker"],
@@ -3022,6 +3154,17 @@ async def enviar_planilha_btg(arquivo: UploadFile = File(...)) -> RedirectRespon
                     f"de {resumo['lidos']} lido(s) "
                     f"({resumo['campos']} campo(s))"
                 )
+                projecoes = resumo.get("projecoes") or {}
+                if projecoes.get("tickers"):
+                    anos = ", ".join(str(ano) for ano in projecoes.get("anos") or [])
+                    aviso += (
+                        f" · dividendos projetados: {projecoes['tickers']} ticker(s)"
+                        + (f" ({anos})" if anos else "")
+                    )
+                else:
+                    aviso += " · sem colunas de dividendo com ano reconhecidas"
+                if resumo.get("arquivo"):
+                    aviso += f" · arquivo guardado: {resumo['arquivo']}"
                 if resumo.get("avisos"):
                     aviso += " · " + " · ".join(resumo["avisos"])
     return RedirectResponse(

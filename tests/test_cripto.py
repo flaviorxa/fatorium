@@ -138,3 +138,18 @@ def test_coleta_de_cripto_usa_a_fonte_em_reais_e_moeda_brl(monkeypatch, tmp_path
         )[0]
     )
     assert linha == {"fechamento": 435000.0, "fonte": "okx"}
+
+
+def test_funding_vem_em_por_cento_por_8h(monkeypatch):
+    def falso_get(caminho, **params):
+        assert caminho == "public/funding-rate"
+        assert params["instId"] == "BTC-USDT-SWAP"
+        return [{"fundingRate": "-0.0001234", "fundingTime": "1794787200000"}]
+
+    monkeypatch.setattr(cripto, "_get", falso_get)
+
+    campos, avisos = cripto.funding("BTC-BRL")
+
+    assert avisos == []
+    assert campos["funding_8h"] == pytest.approx(-0.01234)
+    assert campos["data_cotacao"]

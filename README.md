@@ -102,6 +102,30 @@ curl -fsSL https://raw.githubusercontent.com/flaviorxa/fatorium/main/install.sh 
 O volume `fatorium-data` guarda banco, cache da CVM e a lista de ativos — é ele que você manteve
 no backup.
 
+### Atualizar
+
+A imagem é publicada em `ghcr.io/flaviorxa/fatorium` a cada push na `main`. Para pegar a versão
+nova (o volume e os dados ficam intactos):
+
+```bash
+cd ~/fatorium          # a pasta criada pelo install.sh
+docker compose pull
+docker compose up -d
+```
+
+No **CasaOS**, use o botão de atualizar do app — ele faz o mesmo `pull` e recria o container.
+
+Quem preferir atualizar de propósito pode fixar uma versão no compose
+(`image: ghcr.io/flaviorxa/fatorium:v1.0.0`) e trocar a tag quando quiser. Se você roda a partir
+do código-fonte:
+
+```bash
+git pull
+docker compose up -d --build
+```
+
+As migrações do banco rodam sozinhas na partida; não há passo manual.
+
 > A imagem é construída **só no GitHub Actions** e publicada em `ghcr.io/flaviorxa/fatorium`.
 
 ## Rodando sem Docker

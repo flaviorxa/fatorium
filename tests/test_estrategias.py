@@ -9,6 +9,43 @@ def _config():
     return deepcopy(est.CONFIG_PADRAO)
 
 
+def test_dividendos_aceita_banco_sem_divida_liquida_ebitda():
+    """Banco não tem dívida líquida/EBITDA; exigir o campo tirava o setor todo."""
+    ativo = {
+        "ticker": "BBAS3",
+        "setor": "Intermediários Financeiros",
+        "subsetor": "Bancos",
+        "dy": 10.0,
+        "payout": 60.0,
+        "roe": 15.0,
+        "meses_com_provento_24m": 20,
+        "divida_liquida_ebitda": None,
+    }
+    resultado = est.dividendos(ativo, _config())
+
+    assert resultado["elegivel"] is True
+    assert resultado["pontuacao"] is not None
+    assert "divida_liquida_ebitda" not in resultado["reprovados"]
+    assert "divida_liquida_ebitda" not in resultado["indisponiveis"]
+    assert "não se aplica" in resultado["motivos"]["divida_liquida_ebitda"]
+
+
+def test_dividendos_nao_financeira_sem_divida_continua_fora():
+    ativo = {
+        "ticker": "VALE3",
+        "setor": "Mineração",
+        "dy": 8.0,
+        "payout": 50.0,
+        "roe": 20.0,
+        "meses_com_provento_24m": 18,
+        "divida_liquida_ebitda": None,
+    }
+    resultado = est.dividendos(ativo, _config())
+
+    assert resultado["elegivel"] is False
+    assert "divida_liquida_ebitda" in resultado["indisponiveis"]
+
+
 def test_magic_formula_nao_classifica_banco():
     ativo = {
         "setor": "Bancos",

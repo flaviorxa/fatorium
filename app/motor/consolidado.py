@@ -49,9 +49,14 @@ def _indicadores(dados: dict[str, Any]) -> dict[str, Any]:
 
 
 def _ultimos_rankings() -> list[dict[str, Any]]:
-    # ``fiis_ltm`` é ranking de desempenho: não deve contar como mais uma
-    # lista para o ativo no consolidado.
-    ativas = [a for a in rankings.estrategias_ativas() if a != "fiis_ltm"]
+    # ``fiis_ltm`` é ranking de desempenho e ``dividendos_projetados`` é
+    # estimativa de terceiro: nenhum dos dois conta como mais uma lista para o
+    # ativo no consolidado.
+    ativas = [
+        a
+        for a in rankings.estrategias_ativas()
+        if a not in {"fiis_ltm", "dividendos_projetados"}
+    ]
     if not ativas:
         return []
     marcadores = ", ".join("?" for _ in ativas)

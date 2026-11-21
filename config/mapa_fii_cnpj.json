@@ -60,6 +60,10 @@
     "nome_cvm": "HEDGE BRASIL SHOPPING FUNDO DE INVESTIMENTO IMOBILIÁRIO",
     "similaridade": 1.0
   },
+  "HGLG11": {
+    "cnpj": "11.728.688/0001-47",
+    "fonte": "clubefii"
+  },
   "HSLG11": {
     "cnpj": "32.903.621/0001-71",
     "nome_cvm": "HSI LOGÍSTICA FUNDO DE INVESTIMENTO IMOBILIÁRIO",
@@ -96,6 +100,10 @@
     "nome_cvm": "KINEA INDICES DE PREÇOS FII RESPONSABILIDADE LIMITADA",
     "similaridade": 1.0
   },
+  "KNRI11": {
+    "cnpj": "12.005.956/0001-65",
+    "fonte": "clubefii"
+  },
   "KNSC11": {
     "cnpj": "35.864.448/0001-38",
     "nome_cvm": "KINEA SECURITIES FII RESPONSABILIDADE LIMITADA",
@@ -108,6 +116,10 @@
   },
   "MCCI11": {
     "cnpj": "23.648.935/0001-84",
+    "fonte": "clubefii"
+  },
+  "MXRF11": {
+    "cnpj": "97.521.225/0001-25",
     "fonte": "clubefii"
   },
   "PORD11": {
@@ -144,5 +156,9 @@
     "cnpj": "41.256.643/0001-88",
     "nome_cvm": "WHG REAL ESTATE FII",
     "similaridade": 1.0
+  },
+  "XPML11": {
+    "cnpj": "28.757.546/0001-00",
+    "fonte": "clubefii"
   }
 }

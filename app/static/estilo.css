@@ -583,3 +583,74 @@ tbody tr:hover {
     min-width: 640px;
   }
 }
+
+/* Medidor de avaliação do ciclo (página de cripto). */
+.medidor-bloco {
+  display: grid;
+  grid-template-columns: minmax(240px, 320px) 1fr;
+  gap: 1.5rem;
+  align-items: start;
+  margin-block: 1rem 1.5rem;
+}
+
+.medidor {
+  margin: 0;
+  text-align: center;
+}
+
+.medidor svg {
+  width: 100%;
+  max-width: 320px;
+  height: auto;
+}
+
+.medidor-zona {
+  fill: none;
+  stroke-width: 16;
+}
+
+.medidor-zona--compra {
+  stroke: var(--status-ok);
+}
+
+.medidor-zona--neutro {
+  stroke: var(--texto-suave);
+  stroke-opacity: 0.45;
+}
+
+.medidor-zona--venda {
+  stroke: var(--status-ruim);
+}
+
+.medidor-ponteiro {
+  stroke: var(--texto);
+  stroke-width: 4;
+  stroke-linecap: round;
+}
+
+.medidor-eixo {
+  fill: var(--texto);
+}
+
+.medidor-extremo {
+  fill: var(--texto-suave);
+  font-size: 12px;
+}
+
+.medidor-rotulo {
+  display: block;
+  font-size: 1.35rem;
+}
+
+.medidor-pontos,
+.medidor-cobertura {
+  display: block;
+  color: var(--texto-suave);
+  font-size: 0.85rem;
+}
+
+@media (max-width: 720px) {
+  .medidor-bloco {
+    grid-template-columns: 1fr;
+  }
+}

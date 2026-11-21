@@ -22,6 +22,31 @@ TENTATIVAS_RATE_LIMIT = 3
 
 _LOCK = threading.Lock()
 _ULTIMA_REQUISICAO = 0.0
+_CACHE_LIMPO = False
+
+
+def _limpar_cache_uma_vez() -> None:
+    """Zera o ``http_cache.sqlite`` que o pacote ``fundamentus`` mantém.
+
+    O pacote chama ``requests_cache.enabled()`` sem validade: o primeiro
+    download de cada URL fica no cache para sempre. Sem limpar, a coleta
+    diária relê o retrato do primeiro dia (foi assim que o DY de todas as
+    ações ficou congelado em 29/10/2026). Limpar uma vez por processo faz a
+    coleta ler a página de hoje; dentro da mesma execução a página baixada
+    uma vez continua reaproveitada.
+    """
+
+    global _CACHE_LIMPO
+    if _CACHE_LIMPO:
+        return
+    try:
+        from requests_cache import CachedSession
+
+        with CachedSession("http_cache") as sessao:
+            sessao.cache.clear()
+    except Exception:  # noqa: BLE001 - cache é otimização, não requisito
+        pass
+    _CACHE_LIMPO = True
 
 
 def _erro_de_ritmo(exc: BaseException) -> bool:
@@ -37,6 +62,7 @@ def _requisitar(fn: Callable[..., T], *args: Any) -> T:
     """Executa uma chamada à fonte respeitando o ritmo e retentando bloqueios."""
 
     global _ULTIMA_REQUISICAO
+    _limpar_cache_uma_vez()
     with _LOCK:
         agora = time.monotonic()
         espera = INTERVALO_MIN_S - (agora - _ULTIMA_REQUISICAO)

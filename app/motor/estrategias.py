@@ -1093,8 +1093,21 @@ def dividendos(ativo: dict[str, Any], config: dict[str, Any]) -> dict[str, Any]:
     motivos: dict[str, str] = {}
     avisos: list[str] = []
 
+    # Banco e seguradora não têm dívida líquida/EBITDA (métrica de dívida
+    # corporativa): exigir o campo tirava o setor inteiro do ranking por um
+    # dado que não existe. A nota da dívida sai do cálculo e os pesos são
+    # renormalizados por ``_media_ponderada``.
+    financeiro = _setor_financeiro(ativo, config)
+    if financeiro and divida is None:
+        essenciais = tuple(nome for nome in essenciais if nome != "divida_liquida_ebitda")
+
     for nome, valor in valores.items():
         if valor is None:
+            if financeiro and nome == "divida_liquida_ebitda":
+                motivos[nome] = (
+                    "não se aplica a banco/seguradora (métrica de dívida corporativa)"
+                )
+                continue
             indisponiveis.append(nome)
             motivos[nome] = "sem dado"
 
@@ -1143,6 +1156,8 @@ def dividendos(ativo: dict[str, Any], config: dict[str, Any]) -> dict[str, Any]:
         ),
     }
     for nome, (aprovado, texto) in regras.items():
+        if nome == "divida_liquida_ebitda" and divida is None and financeiro:
+            continue
         motivos[nome] = texto
         (aprovados if aprovado else reprovados).append(nome)
 

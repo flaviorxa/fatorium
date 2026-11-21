@@ -351,3 +351,63 @@ def test_regularidade_proventos_24m_sem_pagamento_e_sem_recorrencia():
     assert avulso["proventos_24m_observacao"] == (
         "sem recorrência anual; pagou em abr, ago"
     )
+
+
+def test_avaliar_cripto_pesa_o_mvrv_em_dobro():
+    avaliacao = ind.avaliar_cripto(1.19, -0.00055)
+
+    assert avaliacao["disponivel"] is True
+    assert [c["pontos"] for c in avaliacao["componentes"]] == [4, 2]
+    assert avaliacao["pontuacao"] == 7
+    assert avaliacao["rotulo"] == "Acumular"
+    assert avaliacao["angulo"] == 63
+    assert avaliacao["cobertura"] == "2 de 2 indicadores"
+
+
+def test_avaliar_cripto_usa_so_o_indicador_disponivel():
+    so_funding = ind.avaliar_cripto(None, 0.2)
+
+    assert so_funding["pontuacao"] == -10
+    assert so_funding["rotulo"] == "Distribuir"
+    assert so_funding["cobertura"] == "1 de 2 indicadores"
+    assert ind.avaliar_cripto(None, None)["disponivel"] is False
+
+
+def test_projecoes_dividendos_calculam_dy_sobre_o_preco_de_hoje():
+    projecao = ind.projecoes_dividendos(
+        {"dpa_proj_2026": 6.0, "dpa_proj_2027": 7.2, "dy_proj_2027": 99.0}, 40.0
+    )
+
+    assert [ano["ano"] for ano in projecao["anos"]] == [2026, 2027]
+    assert projecao["anos"][0]["dy"] == pytest.approx(15.0)
+    # o cálculo pelo preço vence o DY publicado pela planilha
+    assert projecao["anos"][1]["dy"] == pytest.approx(18.0)
+    assert projecao["anos"][1]["variacao_pct"] == pytest.approx(20.0)
+
+
+def test_projecoes_dividendos_sem_preco_usam_o_dy_da_planilha():
+    projecao = ind.projecoes_dividendos({"dpa_proj_2027": 7.2, "dy_proj_2027": 9.5})
+
+    assert projecao["primeira"]["dy"] == pytest.approx(9.5)
+    assert ind.projecoes_dividendos({})["anos"] == []
+
+
+def test_projecao_so_com_dy_deriva_o_dpa_do_preco():
+    projecao = ind.projecoes_dividendos(
+        {"dy_proj_2026": 7.5, "dy_proj_2027": 8.0}, 40.0
+    )
+
+    assert projecao["anos"][0]["dpa"] == pytest.approx(3.0)
+    assert projecao["anos"][0]["dpa_derivado"] is True
+    assert projecao["anos"][1]["variacao_pct"] == pytest.approx(6.6666666, rel=1e-4)
+
+
+def test_primeira_projecao_e_do_primeiro_ano_a_frente():
+    atual = date.today().year
+    projecao = ind.projecoes_dividendos(
+        {f"dy_proj_{atual}": 5.0, f"dy_proj_{atual + 1}": 6.0}, 10.0
+    )
+    so_o_ano_corrente = ind.projecoes_dividendos({f"dy_proj_{atual}": 5.0}, 10.0)
+
+    assert projecao["primeira"]["ano"] == atual + 1
+    assert so_o_ano_corrente["primeira"]["ano"] == atual

@@ -72,12 +72,12 @@
   {% endif %}
 {% endif %}
 
-{% if ranking.estrategia in ("fiis_ltm", "regularidade_proventos") and not cols_param %}
+{% if ranking.estrategia in ("fiis_ltm", "regularidade_proventos", "dividendos_projetados") and not cols_param %}
 <h2>Tabela completa</h2>
 {{ t.tabela(colunas, linhas) }}
 {% endif %}
 
-{% if (ranking.estrategia not in ("upside_consenso", "fiis_ltm", "regularidade_proventos")) or cols_param %}
+{% if (ranking.estrategia not in ("upside_consenso", "fiis_ltm", "regularidade_proventos", "dividendos_projetados")) or cols_param %}
 <h2>Tabela completa</h2>
 {% if cols_param %}
   {{ t.tabela(colunas, linhas) }}

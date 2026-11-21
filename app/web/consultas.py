@@ -20,6 +20,7 @@ NOMES_ESTRATEGIAS = {
     "graham": "Graham",
     "bazin": "Bazin",
     "dividendos": "Dividendos",
+    "dividendos_projetados": "Dividendos projetados (BTG)",
     "regularidade_proventos": "Regularidade de proventos (24m)",
     "qualidade": "Qualidade e crescimento",
     "trend_template": "Trend Template",
@@ -36,6 +37,7 @@ NOMES_CURTOS_ESTRATEGIAS = {
     "graham": "Graham",
     "bazin": "Bazin",
     "dividendos": "Dividendos",
+    "dividendos_projetados": "Projetados",
     "regularidade_proventos": "Regularidade 24m",
     "qualidade": "Qualidade",
     "trend_template": "Trend",
@@ -701,6 +703,11 @@ def resumo_fontes() -> list[dict[str, Any]]:
             "a OKX devolve no máximo 100 candles por requisição, então o "
             "histórico longo é paginado."
         ),
+        "coinmetrics": (
+            "MVRV vem da Community API do CoinMetrics (gratuita, sem chave), "
+            "série diária em UTC publicada com cerca de um dia de atraso — o "
+            "valor na tela é o de ontem."
+        ),
         "sistema": "Falhas internas de coleta/ranking, sem fonte externa associada.",
     }
     with db.conectar() as conn:
@@ -721,6 +728,7 @@ def resumo_fontes() -> list[dict[str, Any]]:
                 "genial",
                 "btg",
                 "okx",
+                "coinmetrics",
             }
         )
         resultado = []

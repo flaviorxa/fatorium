@@ -15,6 +15,7 @@ from typing import Any
 from app import config, db
 from app.fontes import (
     btg,
+    coinmetrics,
     cripto,
     cvm,
     fundamentus_br,
@@ -227,6 +228,29 @@ def _coletar_um(
             )
         else:
             avisos.append("sem cotação para registrar o valor de mercado")
+
+    # Contexto de ciclo da cripto: MVRV (CoinMetrics, diário) e funding da OKX.
+    # Alimenta o medidor de avaliação da página do ativo; nenhum dos dois entra
+    # na nota fundamentalista.
+    if classe == "cripto":
+        campos_mvrv, avisos_mvrv = coinmetrics.mvrv(ticker)
+        avisos.extend(avisos_mvrv)
+        if campos_mvrv:
+            fundamentos += db.gravar_fundos(
+                ticker,
+                str(campos_mvrv.get("data_cotacao") or date.today().isoformat()),
+                campos_mvrv,
+                "coinmetrics",
+            )
+        campos_funding, avisos_funding = cripto.funding(ticker)
+        avisos.extend(avisos_funding)
+        if campos_funding:
+            fundamentos += db.gravar_fundos(
+                ticker,
+                str(campos_funding.get("data_cotacao") or date.today().isoformat()),
+                campos_funding,
+                "okx",
+            )
 
     if somente_fundamentos:
         if fundamentos > 0:
@@ -592,6 +616,16 @@ def main() -> None:
         raise
     status = "ok" if resumo.get("falhas", 0) == 0 else "parcial"
     db.finalizar_coleta(id_coleta, status, resumo)
+
+    # Ranking é retrato gravado no banco: sem regerar, a tela continua com o
+    # dado da coleta anterior. Mesma rotina do job agendado (podar + alertas).
+    try:
+        from app import agenda
+
+        agenda._job_rankings()
+        print("rankings regerados")
+    except Exception as exc:  # noqa: BLE001 - a coleta já está gravada
+        logger.warning("rankings não regerados: %s: %s", type(exc).__name__, exc)
 
 
 if __name__ == "__main__":

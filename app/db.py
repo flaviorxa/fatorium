@@ -262,7 +262,20 @@ def gravar_proventos(ticker: str, df: pd.DataFrame, fonte: str = "yahoo") -> int
     if not linhas:
         return 0
 
+    # Um provento é identificado por (data ex, tipo): o Yahoo reajusta o valor
+    # de um mesmo evento entre coletas e a PK inclui ``valor``, então as
+    # versões antigas ficavam no banco e a soma de 12m contava o evento duas ou
+    # três vezes (CPFE3: 3,73 → 9,16 por ação). A coleta nova manda o conjunto
+    # completo das datas, então as datas de hoje substituem as antigas.
+    por_evento = {(linha[1], linha[3]): linha for linha in linhas}
+    linhas = list(por_evento.values())
+    datas = sorted({linha[1] for linha in linhas})
+
     with conectar() as conn:
+        conn.executemany(
+            "DELETE FROM proventos WHERE ticker = ? AND fonte = ? AND data_ex = ?",
+            [(ticker, fonte, data) for data in datas],
+        )
         conn.executemany(
             """
             INSERT INTO proventos (ticker, data_ex, valor, tipo, fonte, coletado_em)
