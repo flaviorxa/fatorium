@@ -654,3 +654,186 @@ tbody tr:hover {
     grid-template-columns: 1fr;
   }
 }
+
+/* Utilitárias de visibilidade e layout (substituem inline styles bloqueados pelo CSP). */
+.escondido {
+  display: none;
+}
+
+.estreito {
+  max-width: 520px;
+}
+
+.espaco-topo {
+  margin-top: 1rem;
+}
+
+/* Smile e mapa de volatilidade implícita (/opcoes). */
+.smile-grade {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 1rem;
+}
+
+.smile-svg {
+  width: 100%;
+  height: auto;
+  max-width: 420px;
+  display: block;
+}
+
+.smile-eixo {
+  stroke: var(--texto-suave);
+  stroke-width: 0.5;
+  fill: none;
+}
+
+.smile-call {
+  stroke: #1d6f42;
+  stroke-width: 1.5;
+  fill: none;
+}
+
+.smile-put {
+  stroke: #a33;
+  stroke-width: 1.5;
+  fill: none;
+}
+
+.smile-rotulo {
+  fill: var(--texto-suave);
+  font-size: 4px;
+}
+
+.mapa-iv td,
+.mapa-iv th {
+  padding: 0.35rem 0.5rem;
+  text-align: right;
+}
+
+.mapa-iv td:first-child,
+.mapa-iv th:first-child {
+  text-align: left;
+}
+
+.mapa-iv .iv-1 {
+  background: #e8f5e9;
+  color: #17202a;
+}
+
+.mapa-iv .iv-2 {
+  background: #eef7d6;
+  color: #17202a;
+}
+
+.mapa-iv .iv-3 {
+  background: #fff4cc;
+  color: #17202a;
+}
+
+.mapa-iv .iv-4 {
+  background: #ffe0b2;
+  color: #17202a;
+}
+
+.mapa-iv .iv-5 {
+  background: #ffcdd2;
+  color: #17202a;
+}
+
+/* Legenda e paleta das séries de comparação (manter em sincronia com grafico.js). */
+.legenda {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  list-style: none;
+  padding: 0;
+  margin: 0.5rem 0;
+}
+
+.legenda-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.9rem;
+}
+
+.legenda-cor {
+  width: 0.9rem;
+  height: 0.2rem;
+  border-radius: 2px;
+  display: inline-block;
+}
+
+.cor-1 { color: #0b64c4; border-color: #0b64c4; }
+.cor-2 { color: #b45309; border-color: #b45309; }
+.cor-3 { color: #7a2f9e; border-color: #7a2f9e; }
+.cor-4 { color: #0f6b37; border-color: #0f6b37; }
+.cor-5 { color: #a11a1a; border-color: #a11a1a; }
+.cor-6 { color: #0e7490; border-color: #0e7490; }
+.cor-7 { color: #9d174d; border-color: #9d174d; }
+.cor-8 { color: #4d7c0f; border-color: #4d7c0f; }
+
+.legenda-cor.cor-1 { background: #0b64c4; }
+.legenda-cor.cor-2 { background: #b45309; }
+.legenda-cor.cor-3 { background: #7a2f9e; }
+.legenda-cor.cor-4 { background: #0f6b37; }
+.legenda-cor.cor-5 { background: #a11a1a; }
+.legenda-cor.cor-6 { background: #0e7490; }
+.legenda-cor.cor-7 { background: #9d174d; }
+.legenda-cor.cor-8 { background: #4d7c0f; }
+
+.form-fechar {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.form-fechar input {
+  width: 5.5rem;
+  min-height: 2rem;
+  padding: 0.25rem 0.45rem;
+}
+
+.form-fechar button {
+  min-height: 2rem;
+  padding: 0.25rem 0.65rem;
+}
+
+/* Radar comparativo (/comparar). */
+.radar-grade {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 1rem;
+}
+
+.radar-svg {
+  width: 100%;
+  height: auto;
+  max-width: 260px;
+  display: block;
+}
+
+.radar-anel {
+  fill: none;
+  stroke: var(--borda);
+  stroke-width: 0.5;
+}
+
+.radar-mediana {
+  fill: none;
+  stroke: var(--texto-suave);
+  stroke-width: 0.6;
+  stroke-dasharray: 2 2;
+}
+
+.radar-poligono {
+  fill: rgba(11, 100, 196, 0.18);
+  stroke: #0b64c4;
+  stroke-width: 1;
+}
+
+.radar-rotulo {
+  fill: var(--texto-suave);
+  font-size: 4.5px;
+}

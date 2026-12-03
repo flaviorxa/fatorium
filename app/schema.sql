@@ -124,6 +124,21 @@ CREATE TABLE IF NOT EXISTS opcoes (
     PRIMARY KEY (data, ticker)
 );
 
+CREATE TABLE IF NOT EXISTS posicoes_opcoes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ticker TEXT NOT NULL,
+    serie TEXT NOT NULL,
+    tipo TEXT NOT NULL,
+    lado TEXT NOT NULL,
+    strike REAL NOT NULL,
+    vencimento TEXT NOT NULL,
+    quantidade INTEGER NOT NULL,
+    premio_medio REAL NOT NULL,
+    aberta_em TEXT NOT NULL,
+    fechada_em TEXT,
+    premio_fechamento REAL
+);
+
 CREATE INDEX IF NOT EXISTS idx_cotacoes_ticker_data ON cotacoes (ticker, data);
 CREATE INDEX IF NOT EXISTS idx_opcoes_raiz ON opcoes (raiz, data);
 CREATE INDEX IF NOT EXISTS idx_fundamentos_ticker_data ON fundamentos (ticker, data_ref);
@@ -139,3 +154,5 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_alertas_unico
         COALESCE(data_ref, ''),
         COALESCE(titulo, '')
     );
+
+CREATE INDEX IF NOT EXISTS idx_posicoes_opcoes_fechada_em ON posicoes_opcoes (fechada_em);

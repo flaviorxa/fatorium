@@ -252,6 +252,20 @@ def _job_opcoes() -> dict[str, Any]:
     status = "falha"
     try:
         resumo = coletar_opcoes()
+        if not resumo.get("erros"):
+            try:
+                from app import alertas
+
+                gerados = alertas.gerar_alertas_opcoes()
+                resumo["alertas"] = gerados
+                logger.info(
+                    "opções: alertas vencimento_opcao=%d iv_cara=%d iv_barata=%d",
+                    gerados["vencimento_opcao"],
+                    gerados["iv_cara"],
+                    gerados["iv_barata"],
+                )
+            except Exception:  # noqa: BLE001 - falha de alerta não derruba a coleta
+                logger.exception("falha ao gerar alertas de opções")
         status = "ok" if not resumo.get("erros") else "falha"
         return {"status": status, "coleta": id_coleta, **resumo}
     except Exception as exc:  # noqa: BLE001

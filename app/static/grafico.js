@@ -43,7 +43,17 @@
     crosshair: { mode: LightweightCharts.CrosshairMode.Normal }
   });
 
-  var cores = ["#0b64c4", "#b45309", "#7a2f9e", "#0f6b37", "#a11a1a"];
+  // Manter em sincronia com .cor-1..8 do estilo.css.
+  var cores = [
+    "#0b64c4",
+    "#b45309",
+    "#7a2f9e",
+    "#0f6b37",
+    "#a11a1a",
+    "#0e7490",
+    "#9d174d",
+    "#4d7c0f"
+  ];
 
   if (dados.tipo === "comparacao") {
     (dados.series || []).forEach(function (serie, indice) {

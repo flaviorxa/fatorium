@@ -33,7 +33,7 @@ from fastapi.responses import (
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from app import agenda, alertas, config, db, manutencao, universo
+from app import agenda, alertas, config, db, manutencao, posicoes, universo
 from app.fontes import cvm, msn
 from app.motor import (
     backtest,
@@ -1895,6 +1895,71 @@ async def reincluir_no_universo(request: Request) -> RedirectResponse:
     return _redirecionar_universo(f"{resultado['ticker']} reincluído na lista")
 
 
+@app.post("/api/opcoes/bs")
+async def api_opcoes_bs(request: Request) -> dict[str, float]:
+    """Calculadora Black-Scholes + gregas.
+
+    Entrada (JSON): preco, strike, dias, taxa (opcional, default 0.15),
+    vol (opcional, default 0.30), call (opcional, default true).
+    Saída: premio, delta, gamma, theta (R$/dia), vega (R$/% vol), rho (R$/% taxa).
+    """
+
+    try:
+        body = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="body JSON inválido")
+
+    preco = body.get("preco")
+    strike = body.get("strike")
+    dias = body.get("dias")
+    taxa = body.get("taxa", 0.15)
+    vol = body.get("vol", 0.30)
+    call = body.get("call", True)
+
+    if not all(isinstance(v, (int, float)) for v in (preco, strike, dias)):
+        raise HTTPException(status_code=400, detail="preco, strike, dias são obrigatórios e numéricos")
+    if preco <= 0 or strike <= 0 or dias <= 0 or vol <= 0:
+        raise HTTPException(status_code=400, detail="parâmetros devem ser positivos")
+    anos = dias / 365.0
+    return opcoes_motor.bs_greeks(preco, strike, anos, taxa, vol, call)
+
+
+@app.post("/api/opcoes/rolar")
+async def api_opcoes_rolar(request: Request) -> dict[str, Any]:
+    """Calcula rolagem de posição de opção.
+
+    Entrada (JSON):
+    - posicao_atual: {tipo, strike, vencimento, premio, quantidade, dias}
+    - nova_posicao: {tipo, strike, vencimento, premio, quantidade, dias}
+    - preco_ativo: float
+    - taxa: float (opcional, default 0.15)
+
+    Saída: resultado de rolar_posicao (premio_liquido_por_acao, caixa_liquido,
+    gregas_delta, break_even_novo, ganho_max_novo, perda_max_nova,
+    se_exercido_preco_efetivo, alertas, posicao_atual, nova_posicao)
+    """
+
+    try:
+        body = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="body JSON inválido")
+
+    posicao_atual = body.get("posicao_atual")
+    nova_posicao = body.get("nova_posicao")
+    preco_ativo = body.get("preco_ativo")
+    taxa = body.get("taxa", 0.15)
+
+    if not (isinstance(posicao_atual, dict) and isinstance(nova_posicao, dict)):
+        raise HTTPException(status_code=400, detail="posicao_atual e nova_posicao devem ser objetos")
+    if not isinstance(preco_ativo, (int, float)) or preco_ativo <= 0:
+        raise HTTPException(status_code=400, detail="preco_ativo obrigatório e positivo")
+
+    try:
+        return opcoes_motor.rolar_posicao(posicao_atual, nova_posicao, float(preco_ativo), float(taxa))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
 @app.get("/opcoes", response_class=HTMLResponse)
 def pagina_opcoes(request: Request) -> HTMLResponse:
     data_ref = consultas.data_opcoes()
@@ -1965,6 +2030,15 @@ def pagina_opcoes(request: Request) -> HTMLResponse:
             # A tabela da página mostra só as opções fora do dinheiro: são as
             # que fazem sentido para vender prêmio e têm IV confiável.
             analise["otm"] = [item for item in analise["cadeia"] if not item["itm"]]
+            analise["mapa"] = opcoes_motor.mapa_volatilidade(float(preco), analise["cadeia"])
+            fechamentos = consultas.fechamentos_recentes(escolhido)
+            realizada = opcoes_motor.volatilidade_realizada(list(reversed(fechamentos)))
+            analise["realizada"] = realizada
+            vol_ref = realizada / 100.0 if realizada else None
+            for item in analise["otm"]:
+                item["comparacao"] = opcoes_motor.comparar_premio(
+                    float(preco), item, taxa=0.15, vol_referencia=vol_ref
+                )
 
     return templates.TemplateResponse(
         request=request,
@@ -1978,6 +2052,161 @@ def pagina_opcoes(request: Request) -> HTMLResponse:
             onde_operar=onde_operar,
         ),
     )
+
+
+def _parse_float_form(valor: str, campo: str) -> float:
+    texto = valor.strip().replace(",", ".")
+    if not texto:
+        raise ValueError(f"{campo} é obrigatório.")
+    try:
+        numero = float(texto)
+    except ValueError as exc:
+        raise ValueError(f"{campo} inválido.") from exc
+    if not math.isfinite(numero):
+        raise ValueError(f"{campo} inválido.")
+    return numero
+
+
+def _cadeia_opcoes_ticker(
+    ticker: str,
+    data_ref: str | None,
+    cache: dict[str, tuple[float | None, list[dict[str, Any]], dict[str, dict[str, Any]]]],
+) -> tuple[float | None, list[dict[str, Any]], dict[str, dict[str, Any]]]:
+    if ticker in cache:
+        return cache[ticker]
+    dados_ativo = consultas.carregar_ativo(ticker)
+    ultima = (dados_ativo or {}).get("ultima") or {}
+    preco_bruto = ultima.get("fechamento")
+    preco = float(preco_bruto) if preco_bruto is not None else None
+    cadeia: list[dict[str, Any]] = []
+    mapa: dict[str, dict[str, Any]] = {}
+    if data_ref and preco and preco > 0:
+        linhas = consultas.opcoes_de(ticker, data_ref)
+        if linhas:
+            analise = opcoes_motor.avaliar(
+                preco, linhas, date.fromisoformat(data_ref)
+            )
+            cadeia = analise["cadeia"]
+            mapa = {item["ticker"]: item for item in cadeia}
+    resultado = (preco, cadeia, mapa)
+    cache[ticker] = resultado
+    return resultado
+
+
+@app.get("/posicoes", response_class=HTMLResponse)
+def pagina_posicoes(request: Request) -> HTMLResponse:
+    data_ref = consultas.data_opcoes()
+    ativos = consultas.ativos_com_opcoes(data_ref) if data_ref else []
+    ativo = (request.query_params.get("ativo") or "").strip().upper()
+    erro = request.query_params.get("erro") or None
+
+    cache: dict[
+        str, tuple[float | None, list[dict[str, Any]], dict[str, dict[str, Any]]]
+    ] = {}
+    series: list[dict[str, Any]] = []
+    if ativo and data_ref:
+        _, series, _ = _cadeia_opcoes_ticker(ativo, data_ref, cache)
+
+    hoje = date.today()
+    abertas: list[dict[str, Any]] = []
+    for pos in posicoes.listar(abertas=True):
+        preco_ativo, _, mapa = _cadeia_opcoes_ticker(pos["ticker"], data_ref, cache)
+        serie_atual = mapa.get(pos["serie"])
+        abertas.append(posicoes.avaliar_posicao(pos, serie_atual, preco_ativo, hoje))
+
+    totais = posicoes.consolidar(abertas)
+    fechadas = [posicoes.avaliar_fechada(pos) for pos in posicoes.listar(abertas=False)]
+
+    return templates.TemplateResponse(
+        request=request,
+        name="posicoes.html",
+        context=_contexto(
+            request,
+            ativos=ativos,
+            ativo=ativo,
+            series=series,
+            abertas=abertas,
+            fechadas=fechadas,
+            totais=totais,
+            data_ref=data_ref,
+            erro=erro,
+        ),
+    )
+
+
+@app.post("/posicoes")
+async def criar_posicao(request: Request) -> RedirectResponse:
+    form = await request.form()
+    ticker = str(form.get("ticker") or "").strip().upper()
+    serie = str(form.get("serie") or "").strip().upper()
+    lado = str(form.get("lado") or "").strip().lower()
+    tipo = str(form.get("tipo") or "").strip().lower()
+    strike_raw = str(form.get("strike") or "").strip()
+    vencimento = str(form.get("vencimento") or "").strip()
+
+    try:
+        if not tipo or not strike_raw or not vencimento:
+            data_ref = consultas.data_opcoes()
+            linhas = consultas.opcoes_de(ticker, data_ref) if ticker and data_ref else []
+            encontrada = next(
+                (item for item in linhas if str(item["ticker"]).upper() == serie),
+                None,
+            )
+            if encontrada is None:
+                raise ValueError(
+                    f"Série {serie or '(vazia)'} não encontrada na cadeia de {ticker or '(sem ativo)'}."
+                )
+            tipo = str(encontrada["tipo"]).strip().lower()
+            strike = float(encontrada["strike"])
+            vencimento = str(encontrada["vencimento"])
+        else:
+            strike = _parse_float_form(strike_raw, "Strike")
+
+        qtd_raw = str(form.get("quantidade") or "").strip()
+        try:
+            quantidade = int(qtd_raw)
+        except ValueError as exc:
+            raise ValueError("Quantidade inválida.") from exc
+
+        premio_medio = _parse_float_form(
+            str(form.get("premio_medio") or ""), "Prêmio médio"
+        )
+        posicoes.criar(
+            ticker,
+            serie,
+            tipo,
+            lado,
+            strike,
+            vencimento,
+            quantidade,
+            premio_medio,
+        )
+    except ValueError as exc:
+        params: dict[str, str] = {"erro": str(exc)}
+        if ticker:
+            params["ativo"] = ticker
+        return RedirectResponse(
+            url=f"/posicoes?{urlencode(params)}", status_code=303
+        )
+
+    return RedirectResponse(
+        url=f"/posicoes?{urlencode({'ativo': ticker})}", status_code=303
+    )
+
+
+@app.post("/posicoes/{posicao_id}/fechar")
+async def fechar_posicao(posicao_id: int, request: Request) -> RedirectResponse:
+    form = await request.form()
+    try:
+        premio_fechamento = _parse_float_form(
+            str(form.get("premio_fechamento") or ""), "Prêmio de fechamento"
+        )
+        posicoes.fechar(posicao_id, premio_fechamento)
+    except ValueError as exc:
+        return RedirectResponse(
+            url=f"/posicoes?{urlencode({'erro': str(exc)})}", status_code=303
+        )
+    return RedirectResponse(url="/posicoes", status_code=303)
 
 
 @app.get("/ativos", response_class=HTMLResponse)
@@ -2434,25 +2663,31 @@ def _float(valor: Any) -> float | None:
     return None if convertido is None else float(convertido)
 
 
-def _contexto_comparacao(
-    dados_a: dict[str, Any], dados_b: dict[str, Any]
-) -> dict[str, Any]:
+def _contexto_comparacao(ativos: list[dict[str, Any]]) -> dict[str, Any]:
+    if len(ativos) < 2:
+        return {"tipo": "comparacao", "series": []}
+
     def serie(dados: dict[str, Any]) -> pd.Series:
         registros = {
-            pd.Timestamp(item["data"]): item["fechamento"]
-            for item in dados["cotacoes"]
+            pd.Timestamp(item["data"]): float(item["fechamento"])
+            for item in dados.get("cotacoes") or []
             if item.get("fechamento") is not None
         }
-        return pd.Series(registros).sort_index()
+        return pd.Series(registros, dtype="float64").sort_index()
 
-    a = serie(dados_a).rename("a")
-    b = serie(dados_b).rename("b")
-    combinado = pd.concat([a, b], axis=1, join="inner").dropna()
+    colunas = [
+        (f"s_{indice}", dados["ativo"]["ticker"], serie(dados).rename(f"s_{indice}"))
+        for indice, dados in enumerate(ativos)
+    ]
+    combinado = pd.concat([s for _, _, s in colunas], axis=1, join="inner").dropna()
     if combinado.empty:
         return {"tipo": "comparacao", "series": []}
-    normalizado = combinado.div(combinado.iloc[0]) * 100
+    base = combinado.iloc[0]
+    if (base == 0).any():
+        return {"tipo": "comparacao", "series": []}
+    normalizado = combinado.div(base) * 100
     series = []
-    for coluna, rotulo in (("a", dados_a["ativo"]["ticker"]), ("b", dados_b["ativo"]["ticker"])):
+    for coluna, rotulo, _ in colunas:
         dados_serie = [
             {"time": indice.strftime("%Y-%m-%d"), "value": float(valor)}
             for indice, valor in normalizado[coluna].items()
@@ -2885,7 +3120,7 @@ def pagina_ativo(request: Request, ticker: str) -> HTMLResponse:
     elif aba == "comparar" and comparar:
         outro = consultas.carregar_ativo(comparar)
         if outro is not None:
-            comparacao = _contexto_comparacao(dados, outro)
+            comparacao = _contexto_comparacao([dados, outro])
             comparacao["outro"] = outro["ativo"]["ticker"]
             comparacao["outro_nome"] = outro["ativo"].get("nome")
 
@@ -3020,6 +3255,134 @@ COMPARAR_INDICADORES: list[tuple[str, str, str, str]] = [
     ("crescimento_receita_5a", "Crescimento de receita 5a", "percentual", "maior"),
 ]
 
+RADAR_EIXOS: list[tuple[str, str, str]] = [
+    ("pl", "P/L", "menor"),
+    ("dy", "DY", "maior"),
+    ("roe", "ROE", "maior"),
+    ("divida_liquida_ebitda", "Dívida/EBITDA", "menor"),
+    ("margem_liquida", "Margem líquida", "maior"),
+    ("crescimento_receita_5a", "Cresc. receita 5a", "maior"),
+]
+
+_POSICOES_ROTULO_RADAR: list[tuple[float, float, str]] = [
+    (50.0, 8.0, "middle"),
+    (85.0, 30.0, "start"),
+    (85.0, 72.0, "start"),
+    (50.0, 96.0, "middle"),
+    (2.0, 79.0, "start"),
+    (2.0, 20.0, "start"),
+]
+
+
+def _numero_finito_radar(valor: Any) -> float | None:
+    if valor is None or isinstance(valor, bool):
+        return None
+    try:
+        numero = float(valor)
+    except (TypeError, ValueError):
+        return None
+    return numero if math.isfinite(numero) else None
+
+
+def _contexto_radar(
+    ativos: list[dict[str, Any]], linhas: list[dict[str, Any]]
+) -> dict[str, Any]:
+    """Monta os polígonos de percentil relativo dentro do grupo para o radar.
+
+    Ausência de dado é desenhada na mediana (raio 50%), nunca no centro.
+    """
+
+    por_chave = {linha.get("chave"): linha for linha in linhas}
+    eixos: list[dict[str, Any]] = []
+    for indice, (chave, rotulo_eixo, sentido) in enumerate(RADAR_EIXOS):
+        angulo = math.radians(-90 + indice * 60)
+        x_rotulo, y_rotulo, ancora = _POSICOES_ROTULO_RADAR[indice]
+        eixos.append(
+            {
+                "chave": chave,
+                "rotulo": rotulo_eixo,
+                "sentido": sentido,
+                "cos": round(math.cos(angulo), 6),
+                "sin": round(math.sin(angulo), 6),
+                "x_rotulo": x_rotulo,
+                "y_rotulo": y_rotulo,
+                "ancora": ancora,
+            }
+        )
+
+    percentis_por_eixo: list[list[float | None]] = []
+    eixos_com_dados = 0
+    total_ativos = len(ativos)
+    for eixo in eixos:
+        linha = por_chave.get(eixo["chave"]) or {}
+        celulas = linha.get("celulas") or []
+        numeros = [
+            _numero_finito_radar(celulas[j].get("numero"))
+            if j < len(celulas)
+            else None
+            for j in range(total_ativos)
+        ]
+        validos = [num for num in numeros if num is not None]
+        n = len(validos)
+        if n < 2:
+            percentis_por_eixo.append([None] * total_ativos)
+            continue
+
+        eixos_com_dados += 1
+        sentido = eixo["sentido"]
+        pcts: list[float | None] = []
+        for num in numeros:
+            if num is None:
+                pcts.append(None)
+                continue
+            menores = sum(1 for item in validos if item < num)
+            iguais = sum(1 for item in validos if item == num)
+            posicao = menores + (iguais - 1) / 2
+            pct = posicao / (n - 1) * 100.0
+            if sentido == "menor":
+                pct = 100.0 - pct
+            pcts.append(pct)
+        percentis_por_eixo.append(pcts)
+
+    ativos_radar: list[dict[str, Any]] = []
+    for j, dados in enumerate(ativos):
+        info = dados.get("ativo") if isinstance(dados.get("ativo"), dict) else dados
+        ticker = str(info.get("ticker") or "").strip().upper()
+        nome = str(info.get("nome") or "").strip()
+        rotulo = nome or ticker
+        vertices: list[dict[str, Any]] = []
+        for idx, eixo in enumerate(eixos):
+            pct = percentis_por_eixo[idx][j]
+            sem_dado = pct is None
+            pct_geometria = 50.0 if sem_dado else pct
+            raio = 38.0 * (pct_geometria / 100.0)
+            x = round(50.0 + raio * eixo["cos"], 2)
+            y = round(50.0 + raio * eixo["sin"], 2)
+            vertices.append(
+                {
+                    "rotulo": eixo["rotulo"],
+                    "pct": None if sem_dado else round(pct, 2),
+                    "x": x,
+                    "y": y,
+                    "sem_dado": sem_dado,
+                }
+            )
+        pontos = " ".join(f"{v['x']:.2f},{v['y']:.2f}" for v in vertices)
+        ativos_radar.append(
+            {
+                "ticker": ticker,
+                "rotulo": rotulo,
+                "vertices": vertices,
+                "pontos": pontos,
+            }
+        )
+
+    return {
+        "ativos": ativos_radar,
+        "eixos": eixos,
+        "tem_dados": eixos_com_dados >= 3,
+    }
+
 
 @app.get("/comparar", response_class=HTMLResponse)
 def pagina_comparar(request: Request) -> HTMLResponse:
@@ -3056,6 +3419,7 @@ def pagina_comparar(request: Request) -> HTMLResponse:
             celula = formato.celula(
                 valor, tipo=tipo, motivo=MOTIVOS_COLUNAS.get(chave)
             )
+            celula["numero"] = numero
             celula["melhor"] = (
                 numero is not None and melhor is not None and numero == melhor
             )
@@ -3063,6 +3427,9 @@ def pagina_comparar(request: Request) -> HTMLResponse:
         linhas.append(
             {"chave": chave, "rotulo": rotulo, "sentido": sentido, "celulas": celulas}
         )
+
+    base100 = _contexto_comparacao(ativos)
+    radar = _contexto_radar(ativos, linhas)
 
     return templates.TemplateResponse(
         request=request,
@@ -3074,6 +3441,8 @@ def pagina_comparar(request: Request) -> HTMLResponse:
             ativos=ativos,
             ausentes=ausentes,
             linhas=linhas,
+            base100=base100,
+            radar=radar,
         ),
     )
 

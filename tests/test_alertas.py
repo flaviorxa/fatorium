@@ -1,3 +1,5 @@
+from datetime import date
+
 import pandas as pd
 from fastapi.testclient import TestClient
 
@@ -150,3 +152,72 @@ def test_api_pagina_e_marcacao_de_lido(monkeypatch, tmp_path):
         assert resposta.status_code == 303
 
     assert alertas.listar(lidos=0) == []
+
+
+def test_series_vencendo_respeita_liquidez_e_moneyness():
+    referencia = date(2026, 10, 9)
+    cadeia = [
+        {"ticker": "PETRJ410", "strike": 41.0, "vencimento": "20261016", "volume": 500_000.0, "moneyness": 2.5},
+        {"ticker": "PETRJ420", "strike": 42.0, "vencimento": "20261016", "volume": 100_000.0, "moneyness": 5.0},
+        {"ticker": "PETRJ500", "strike": 50.0, "vencimento": "20261016", "volume": 600_000.0, "moneyness": 25.0},
+    ]
+
+    filtradas = alertas._series_vencendo(cadeia, referencia)
+
+    assert [item["ticker"] for item in filtradas] == ["PETRJ410"]
+
+
+def test_leitura_iv_cara_barata_e_neutra():
+    assert alertas._leitura_iv(0.40, 32.0) == "iv_cara"
+    assert alertas._leitura_iv(0.20, 32.0) == "iv_barata"
+    assert alertas._leitura_iv(0.33, 32.0) is None
+    assert alertas._leitura_iv(None, 32.0) is None
+    assert alertas._leitura_iv(0.40, None) is None
+
+
+def test_iv_confiavel_exige_amostra_e_limites():
+    assert alertas._iv_confiavel(0.33, 5) is True
+    assert alertas._iv_confiavel(0.33, 2) is False
+    assert alertas._iv_confiavel(3.21, 10) is False
+    assert alertas._iv_confiavel(0.01, 10) is False
+    assert alertas._iv_confiavel(None, 10) is False
+
+
+def test_alertas_de_opcoes_sao_idempotentes_e_uma_vez_por_ativo(monkeypatch, tmp_path):
+    _usar_banco_temporario(monkeypatch, tmp_path)
+    db.upsert_ativo("PETR4", nome="Petrobras", classe="acao_b3")
+    db.gravar_cotacoes(
+        "PETR4",
+        pd.DataFrame(
+            [
+                {
+                    "data": "2026-10-09",
+                    "abertura": 40.0,
+                    "maxima": 40.5,
+                    "minima": 39.5,
+                    "fechamento": 40.0,
+                    "volume": 10_000_000.0,
+                }
+            ]
+        ),
+    )
+    with db.conectar() as conn:
+        for ticker, strike, ultimo, volume in (
+            ("PETRJ410", 41.0, 0.80, 500_000.0),
+            ("PETRJ420", 42.0, 0.45, 700_000.0),
+        ):
+            conn.execute(
+                "INSERT INTO opcoes (data, ticker, raiz, tipo, strike, vencimento, ultimo, bid, ask, volume, quantidade)"
+                " VALUES ('2026-10-09', ?, 'PETR', 'call', ?, '20261016', ?, 0, 0, ?, 200)",
+                (ticker, strike, ultimo, volume),
+            )
+
+    primeiro = alertas.gerar_alertas_opcoes()
+    segundo = alertas.gerar_alertas_opcoes()
+
+    assert primeiro["vencimento_opcao"] == 1
+    assert segundo["vencimento_opcao"] == 0
+    vencimentos = [a for a in alertas.listar() if a["tipo"] == "vencimento_opcao"]
+    assert len(vencimentos) == 1
+    assert vencimentos[0]["ticker"] == "PETR4"
+    assert vencimentos[0]["data_ref"] == "2026-10-09"

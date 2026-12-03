@@ -16,6 +16,47 @@
 {% endif %}
 
 {% if ativos %}
+  {% if base100 and base100.series|length >= 2 %}
+    <section aria-labelledby="grafico-comparar">
+      <h2 id="grafico-comparar">Desempenho comparado (base 100)</h2>
+      <p class="ajuda">Todas as séries começam em 100 na primeira data em comum do período.</p>
+      <div id="grafico-preco" class="grafico" role="img" aria-label="Comparação normalizada em 100 entre os ativos selecionados"></div>
+      <ul class="legenda" aria-label="Legenda do gráfico">
+        {% for serie in base100.series %}
+          {% set cor_idx = (loop.index0 % 8) + 1 %}
+          <li class="legenda-item cor-{{ cor_idx }}"><span class="legenda-cor cor-{{ cor_idx }}" aria-hidden="true"></span>{{ serie.rotulo }}</li>
+        {% endfor %}
+      </ul>
+    </section>
+  {% endif %}
+  {% if radar and radar.tem_dados %}
+    <section aria-labelledby="radar-comparar">
+      <h2 id="radar-comparar">Radar por ativo</h2>
+      <p class="ajuda">Cada eixo representa o percentil do ativo dentro do grupo comparado (0 = pior, 100 = melhor, já invertido para indicadores em que menor é melhor). O anel tracejado indica a mediana (50); eixo com * = sem dado no banco; desenhado na mediana, não como pior.</p>
+      <div class="radar-grade">
+        {% for item in radar.ativos[:8] %}
+          <div>
+            <h3>{{ item.ticker }}</h3>
+            <svg viewBox="0 0 100 100" class="radar-svg" role="img" aria-label="Radar de {{ item.ticker }} contra a mediana do grupo">
+              <title>{{ item.rotulo }}</title>
+              {% for eixo in radar.eixos %}
+                <line class="radar-anel" x1="50" y1="50" x2="{{ '%.2f'|format(50 + 38 * eixo.cos) }}" y2="{{ '%.2f'|format(50 + 38 * eixo.sin) }}" />
+              {% endfor %}
+              {% for nivel in [25, 50, 75, 100] %}
+                {% set r = 38 * nivel / 100 %}
+                <polygon class="{{ 'radar-mediana' if nivel == 50 else 'radar-anel' }}" points="{% for eixo in radar.eixos %}{{ '%.2f'|format(50 + r * eixo.cos) }},{{ '%.2f'|format(50 + r * eixo.sin) }}{% if not loop.last %} {% endif %}{% endfor %}" />
+              {% endfor %}
+              <polygon class="radar-poligono" points="{{ item.pontos }}" />
+              {% for eixo in radar.eixos %}
+                {% set vertice = item.vertices[loop.index0] %}
+                <text class="radar-rotulo" x="{{ eixo.x_rotulo }}" y="{{ eixo.y_rotulo }}" text-anchor="{{ eixo.ancora }}">{{ eixo.rotulo }}{% if vertice.sem_dado %}*{% endif %}</text>
+              {% endfor %}
+            </svg>
+          </div>
+        {% endfor %}
+      </div>
+    </section>
+  {% endif %}
   <p class="aviso">Setores diferentes não são comparáveis diretamente. O destaque por linha indica o melhor valor no sentido do indicador, mas não substitui a análise do negócio.</p>
   <div class="tabela-rolagem">
     <table>
@@ -49,4 +90,12 @@
 {% else %}
   <p class="ajuda">Informe ao menos um ticker existente para ver a tabela lado a lado.</p>
 {% endif %}
+{% endblock %}
+
+{% block scripts %}
+  {% if base100 and base100.series|length >= 2 %}
+    <script type="application/json" id="dados-grafico">{{ base100|tojson }}</script>
+    <script src="/static/vendor/lightweight-charts.js" defer></script>
+    <script src="/static/grafico.js" defer></script>
+  {% endif %}
 {% endblock %}

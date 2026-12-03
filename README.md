@@ -18,6 +18,9 @@ sem serviço pago.
   regularidade de proventos 24m, técnicos (médias, RSI, bandas) e Trend Template.
 - **Rankings** por estratégia (dividendos, valor, qualidade, FIIs, LTM), screening com filtros,
   comparação lado a lado, backtest sem look-ahead e alertas de mudança de ranking.
+- **Opções da B3** (COTAHIST, fechamento do pregão): cadeia com IV, calculadora Black-Scholes com
+  gregas ancorada na série real, rolagem de posição, smile/mapa de volatilidade, carteira de
+  posições com P&L/delta/theta e alertas de vencimento e de IV fora da realizada.
 - **Site** em FastAPI + Jinja com tema claro/escuro, gráfico de preços e exportação CSV.
 - **Agendador** interno: coleta e rankings rodam sozinhos, com frequência e horário configuráveis
   na tela **Fontes**.

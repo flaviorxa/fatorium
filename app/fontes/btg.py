@@ -113,11 +113,23 @@ def _baixar(ticker: str) -> str | None:
     with httpx.Client(
         timeout=TIMEOUT_S, follow_redirects=True, headers=CABECALHOS
     ) as cliente:
-        resposta = cliente.get(url)
-        if resposta.status_code in {404, 410}:
-            return None
-        resposta.raise_for_status()
-        return resposta.text
+        try:
+            resposta = cliente.get(url)
+            if resposta.status_code in {404, 410}:
+                return None
+            resposta.raise_for_status()
+            return resposta.text
+        except httpx.HTTPStatusError as exc:
+            # O BTG passou a devolver 403 para httpx em todos os tickers
+            # (medido em 3/dez/2026). O navegador do Camofox recebe a página.
+            if exc.response is None or exc.response.status_code not in {403, 429}:
+                raise
+            from app.fontes.camofox import html_de
+
+            html = html_de(url)
+            if html:
+                return html
+            raise
 
 
 def preco_alvo(ticker: str) -> tuple[dict[str, Any], list[str]]:

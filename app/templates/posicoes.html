@@ -1,0 +1,231 @@
+{% extends "base.html" %}
+{% block titulo %}Posições de opções — FATORIUM{% endblock %}
+
+{% block conteudo %}
+<p class="trilha">Opções › Posições</p>
+<h1>Posições de opções</h1>
+<p class="aviso">
+  Os prêmios atuais e gregas usam o fechamento do arquivo público COTAHIST da B3
+  {% if data_ref %}(referência {{ formato.data_br(data_ref) }}){% endif %}, não cotações em tempo real.
+</p>
+
+{% if erro %}
+<p class="aviso status-nao-atende" role="alert">{{ erro }}</p>
+{% endif %}
+
+<section aria-labelledby="totais-posicoes">
+  <h2 id="totais-posicoes">Resumo consolidado</h2>
+  <div class="cartoes">
+    <div class="cartao">
+      <span class="cartao-rotulo">Prêmio recebido em aberto</span>
+      <strong class="cartao-numero">{{ formato.moeda(totais.premio_recebido) or "R$ 0,00" }}</strong>
+      <span class="cartao-detalhe">Vendida soma (+), comprada subtrai (−)</span>
+    </div>
+    <div class="cartao">
+      <span class="cartao-rotulo">P&amp;L não realizado</span>
+      {% if totais.pl_total is not none %}
+        {% set classe_pl = "status-atende" if totais.pl_total > 0 else ("status-nao-atende" if totais.pl_total < 0 else "") %}
+        <strong class="cartao-numero {{ classe_pl }}">{{ formato.moeda(totais.pl_total) }}</strong>
+      {% else %}
+        <strong class="cartao-numero">—</strong>
+      {% endif %}
+      <span class="cartao-detalhe">Marcação pelo fechamento COTAHIST</span>
+    </div>
+    <div class="cartao">
+      <span class="cartao-rotulo">Delta total</span>
+      <strong class="cartao-numero">{{ formato.numero(totais.delta_total, casas=3) if totais.delta_total is not none else "—" }}</strong>
+      <span class="cartao-detalhe">Exposição direcional por contrato</span>
+    </div>
+    <div class="cartao">
+      <span class="cartao-rotulo">Theta total (R$/dia)</span>
+      <strong class="cartao-numero">{{ formato.moeda(totais.theta_dia_total, casas=4) if totais.theta_dia_total is not none else "—" }}</strong>
+      <span class="cartao-detalhe">Decaimento diário estimado (BS)</span>
+    </div>
+    <div class="cartao">
+      <span class="cartao-rotulo">Posições abertas</span>
+      <strong class="cartao-numero">{{ formato.inteiro(totais.posicoes_abertas) }}</strong>
+      <span class="cartao-detalhe">Contratos ativos na carteira</span>
+    </div>
+    <div class="cartao">
+      <span class="cartao-rotulo">Próximo vencimento</span>
+      <strong class="cartao-numero">{{ formato.data_br(totais.proximo_vencimento) if totais.proximo_vencimento else "—" }}</strong>
+      <span class="cartao-detalhe">Menor data entre posições não vencidas</span>
+    </div>
+  </div>
+</section>
+
+<section class="bloco" aria-labelledby="nova-posicao">
+  <h2 id="nova-posicao">Registrar posição</h2>
+  {% if ativos %}
+    <form method="get" action="/posicoes" class="filtros">
+      <div class="campo">
+        <label for="ativo">Ativo</label>
+        <select id="ativo" name="ativo">
+          <option value="">Selecione um ativo</option>
+          {% for item in ativos %}
+            <option value="{{ item }}" {% if item == ativo %}selected{% endif %}>{{ item }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="acoes"><button type="submit">Ver séries</button></div>
+    </form>
+
+    {% if ativo %}
+      {% if series %}
+        <form method="post" action="/posicoes" class="filtros">
+          <input type="hidden" name="ticker" value="{{ ativo }}">
+          <div class="campo">
+            <label for="serie">Série ({{ ativo }})</label>
+            <select id="serie" name="serie" required>
+              {% for item in series %}
+                <option value="{{ item.ticker }}">
+                  {{ item.ticker }} · {{ "Call" if item.tipo == "call" else "Put" }} · Strike {{ formato.moeda(item.strike) }} · Venc. {{ formato.data_br(item.vencimento) }} · Prêmio {{ formato.moeda(item.premio) }}
+                </option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="campo">
+            <label for="lado">Lado</label>
+            <select id="lado" name="lado" required>
+              <option value="vendida">Vendida</option>
+              <option value="comprada">Comprada</option>
+            </select>
+          </div>
+          <div class="campo">
+            <label for="quantidade">Quantidade (contratos)</label>
+            <input id="quantidade" name="quantidade" type="number" min="1" step="1" value="1" required>
+          </div>
+          <div class="campo">
+            <label for="premio_medio">Prêmio médio (R$/ação)</label>
+            <input id="premio_medio" name="premio_medio" type="number" min="0.01" step="0.01" required>
+          </div>
+          <div class="acoes"><button type="submit">Registrar posição</button></div>
+        </form>
+      {% else %}
+        <p class="na">Sem séries líquidas de opções para {{ ativo }}{% if data_ref %} em {{ formato.data_br(data_ref) }}{% endif %}.</p>
+      {% endif %}
+    {% endif %}
+  {% else %}
+    <p class="na">Nenhuma coleta de opções ainda — rode a coleta em Fontes para selecionar séries.</p>
+  {% endif %}
+</section>
+
+<section class="bloco" aria-labelledby="posicoes-abertas">
+  <h2 id="posicoes-abertas">Posições abertas</h2>
+  {% if abertas %}
+    <div class="tabela-rolagem">
+      <table>
+        <thead>
+          <tr>
+            <th scope="col">Ativo</th>
+            <th scope="col">Série</th>
+            <th scope="col">Lado</th>
+            <th scope="col">Tipo</th>
+            <th scope="col" class="num">Strike</th>
+            <th scope="col">Vencimento</th>
+            <th scope="col" class="num">Dias</th>
+            <th scope="col" class="num">Qtd</th>
+            <th scope="col" class="num">Prêmio médio</th>
+            <th scope="col" class="num">Prêmio atual</th>
+            <th scope="col" class="num">P&amp;L R$</th>
+            <th scope="col" class="num">Delta</th>
+            <th scope="col" class="num">Theta/dia</th>
+            <th scope="col">Fechar</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for p in abertas %}
+            <tr>
+              <td><a href="/opcoes?ativo={{ p.ticker }}">{{ p.ticker }}</a></td>
+              <td>{{ p.serie }}</td>
+              <td>{{ "Vendida" if p.lado == "vendida" else "Comprada" }}</td>
+              <td>{{ "Call" if p.tipo == "call" else "Put" }}</td>
+              <td class="num">{{ formato.moeda(p.strike) }}</td>
+              <td>
+                {{ formato.data_br(p.vencimento) }}
+                {% if p.vencida %}<span class="status status-nao-atende">(vencida)</span>{% endif %}
+              </td>
+              <td class="num">{{ p.dias_para_vencer }}</td>
+              <td class="num">{{ formato.inteiro(p.quantidade) }}</td>
+              <td class="num">{{ formato.moeda(p.premio_medio) }}</td>
+              <td class="num">{{ formato.moeda(p.premio_atual) if p.premio_atual is not none else "—" }}</td>
+              <td class="num">
+                {% if p.pl_rs is not none %}
+                  {% set classe_pl = "status-atende" if p.pl_rs > 0 else ("status-nao-atende" if p.pl_rs < 0 else "status-indisponivel") %}
+                  <span class="status {{ classe_pl }}">
+                    {{ formato.moeda(p.pl_rs) }}
+                    {% if p.pl_pct is not none %}({{ formato.percentual(p.pl_pct, sinal=True) }}){% endif %}
+                  </span>
+                {% else %}
+                  <span class="status status-indisponivel">—</span>
+                {% endif %}
+              </td>
+              <td class="num">{{ formato.numero(p.delta, casas=3) if p.delta is not none else "—" }}</td>
+              <td class="num">{{ formato.moeda(p.theta_dia, casas=4) if p.theta_dia is not none else "—" }}</td>
+              <td>
+                <form method="post" action="/posicoes/{{ p.id }}/fechar" class="form-fechar">
+                  <label class="oculto" for="fechar-{{ p.id }}">Prêmio de fechamento de {{ p.serie }}</label>
+                  <input id="fechar-{{ p.id }}" name="premio_fechamento" type="number" min="0" step="0.01"
+                         value="{{ '%.2f' % p.premio_atual if p.premio_atual is not none else '' }}"
+                         placeholder="0,00" required>
+                  <button type="submit">Fechar</button>
+                </form>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <p class="na">Nenhuma posição aberta registrada.</p>
+  {% endif %}
+</section>
+
+<section class="bloco" aria-labelledby="posicoes-fechadas">
+  <h2 id="posicoes-fechadas">Posições fechadas</h2>
+  {% if fechadas %}
+    <div class="tabela-rolagem">
+      <table>
+        <thead>
+          <tr>
+            <th scope="col">Ativo</th>
+            <th scope="col">Série</th>
+            <th scope="col">Lado</th>
+            <th scope="col" class="num">Qtd</th>
+            <th scope="col" class="num">Prêmio médio</th>
+            <th scope="col" class="num">Prêmio fechamento</th>
+            <th scope="col" class="num">P&amp;L realizado</th>
+            <th scope="col">Datas</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for p in fechadas %}
+            <tr>
+              <td><a href="/opcoes?ativo={{ p.ticker }}">{{ p.ticker }}</a></td>
+              <td>{{ p.serie }}</td>
+              <td>{{ "Vendida" if p.lado == "vendida" else "Comprada" }}</td>
+              <td class="num">{{ formato.inteiro(p.quantidade) }}</td>
+              <td class="num">{{ formato.moeda(p.premio_medio) }}</td>
+              <td class="num">{{ formato.moeda(p.premio_fechamento) if p.premio_fechamento is not none else "—" }}</td>
+              <td class="num">
+                {% if p.pl_rs is not none %}
+                  {% set classe_pl = "status-atende" if p.pl_rs > 0 else ("status-nao-atende" if p.pl_rs < 0 else "status-indisponivel") %}
+                  <span class="status {{ classe_pl }}">
+                    {{ formato.moeda(p.pl_rs) }}
+                    {% if p.pl_pct is not none %}({{ formato.percentual(p.pl_pct, sinal=True) }}){% endif %}
+                  </span>
+                {% else %}
+                  <span class="status status-indisponivel">—</span>
+                {% endif %}
+              </td>
+              <td>{{ formato.data_br(p.aberta_em) }} → {{ formato.data_br(p.fechada_em) }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <p class="na">Nenhuma posição fechada ainda.</p>
+  {% endif %}
+</section>
+{% endblock %}

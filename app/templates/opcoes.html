@@ -60,6 +60,314 @@
   </details>
 </section>
 
+<section aria-labelledby="calculadora">
+  <h2 id="calculadora">Calculadora Black-Scholes + Gregas</h2>
+  <p class="ajuda">
+    Simule o prêmio teórico e as gregas (Delta, Gamma, Theta, Vega, Rho) para
+    qualquer combinação de parâmetros. Theta em R$/dia (negativo = perda de tempo),
+    Vega em R$/% vol, Rho em R$/% taxa. Delta sem unidade (0–1 call, –1–0 put).
+  </p>
+  <form id="form-bs" class="filtros estreito"
+        data-primeiro-venc="{{ analise.cadeia[0].vencimento if analise and analise.cadeia else '' }}">
+    <div class="campo">
+      <label for="bs-serie">Série da cadeia</label>
+      <select id="bs-serie">
+        <option value="">Escolher série da cadeia...</option>
+        {% if analise and analise.otm %}
+          {% for venc, grupo in analise.otm | groupby("vencimento") %}
+          <optgroup label="{{ formato.data_br(venc) }}">
+            {% for item in grupo %}
+            <option value="{{ item.ticker }}"
+                    data-ticker="{{ item.ticker }}"
+                    data-tipo="{{ item.tipo }}"
+                    data-strike="{{ item.strike }}"
+                    data-venc="{{ item.vencimento }}"
+                    data-dias="{{ item.dias }}"
+                    data-premio="{{ item.premio }}"
+                    data-iv="{{ item.iv if item.iv is not none else '' }}"
+                    data-realizada="{{ analise.realizada if analise.realizada is not none else '' }}"
+                    data-teorico="{{ item.comparacao.premio_teorico if item.comparacao and item.comparacao.premio_teorico is not none else '' }}"
+                    data-diferenca="{{ item.comparacao.diferenca_rs if item.comparacao and item.comparacao.diferenca_rs is not none else '' }}"
+                    data-diferenca-pct="{{ item.comparacao.diferenca_pct if item.comparacao and item.comparacao.diferenca_pct is not none else '' }}"
+                    data-leitura="{{ item.comparacao.leitura if item.comparacao else '' }}">{{ item.ticker }} — {{ "Call" if item.tipo == "call" else "Put" }} {{ formato.moeda(item.strike) }} ({{ formato.moeda(item.premio) }})</option>
+            {% endfor %}
+          </optgroup>
+          {% endfor %}
+        {% endif %}
+      </select>
+    </div>
+    <p class="ajuda">Dados do fechamento de {{ data_ref or "—" }} (COTAHIST) — não é cotação em tempo real.</p>
+    <div class="campo">
+      <label for="bs-preco">Preço do ativo (R$)</label>
+      <input id="bs-preco" type="number" step="0.01" min="0.01" required value="{{ analise.preco if analise else 100 }}">
+    </div>
+    <div class="campo">
+      <label for="bs-strike">Strike (R$)</label>
+      <input id="bs-strike" type="number" step="0.01" min="0.01" required value="{{ analise.preco if analise else 100 }}">
+    </div>
+    <div class="campo">
+      <label for="bs-dias">Dias até vencimento</label>
+      <input id="bs-dias" type="number" step="1" min="1" required value="30">
+    </div>
+    <div class="campo">
+      <label for="bs-taxa">Taxa livre de risco a.a. (decimal)</label>
+      <input id="bs-taxa" type="number" step="0.001" min="0" max="1" required value="0.15">
+    </div>
+    <div class="campo">
+      <label for="bs-vol">Volatilidade implícita (decimal, ex.: 0.30 = 30%)</label>
+      <input id="bs-vol" type="number" step="0.0001" min="0.01" max="5" required value="{{ (analise.iv_mediana if analise and analise.iv_mediana else 0.30) }}">
+    </div>
+    <div class="campo">
+      <label for="bs-call">Tipo</label>
+      <select id="bs-call">
+        <option value="true" selected>Call</option>
+        <option value="false">Put</option>
+      </select>
+    </div>
+    <div class="acoes"><button type="submit">Calcular</button></div>
+  </form>
+  <div id="bs-comparacao" class="ajuda escondido espaco-topo">
+    <h3>Comparação com a cadeia (<span id="bs-c-ticker">—</span>)</h3>
+    <table>
+      <tbody>
+        <tr><td>Prêmio de mercado</td><td class="num" id="bs-c-mercado">—</td></tr>
+        <tr><td>Prêmio teórico (<span id="bs-c-ref-label">vol. realizada</span>)</td><td class="num" id="bs-c-teorico">—</td></tr>
+        <tr><td>Diferença</td><td class="num" id="bs-c-diferenca">—</td></tr>
+        <tr><td>Leitura</td><td class="num" id="bs-c-leitura">—</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div id="bs-resultado" class="ajuda escondido espaco-topo">
+    <h3>Resultado</h3>
+    <table>
+      <tbody>
+        <tr><td>Prêmio teórico</td><td class="num" id="bs-r-premio">—</td></tr>
+        <tr><td>Delta</td><td class="num" id="bs-r-delta">—</td></tr>
+        <tr><td>Gamma</td><td class="num" id="bs-r-gamma">—</td></tr>
+        <tr><td>Theta (R$/dia)</td><td class="num" id="bs-r-theta">—</td></tr>
+        <tr><td>Vega (R$/% vol)</td><td class="num" id="bs-r-vega">—</td></tr>
+        <tr><td>Rho (R$/% taxa)</td><td class="num" id="bs-r-rho">—</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div id="bs-erro" class="na escondido espaco-topo"></div>
+</section>
+
+<script src="/static/opcoes-calculadora.js?v={{ versao_estatica() }}"></script>
+
+<section aria-labelledby="rolagem">
+  <h2 id="rolagem">Rolagem de Posição</h2>
+  <p class="ajuda">
+    Simule fechar uma posição aberta e abrir outra (mesmo ou diferente strike/vencimento/tipo).
+    Mostra caixa líquido (prêmio recebido − prêmio pago × 100 ações × qtd), gregas delta,
+    break-even da nova posição e alertas de risco.
+  </p>
+  <form id="form-rolar" class="filtros estreito">
+    <h3>Posição atual (a fechar)</h3>
+    <div class="campo">
+      <label for="rolar-tipo-atual">Tipo</label>
+      <select id="rolar-tipo-atual">
+        <option value="call">Call</option>
+        <option value="put">Put</option>
+      </select>
+    </div>
+    <div class="campo">
+      <label for="rolar-strike-atual">Strike (R$)</label>
+      <input id="rolar-strike-atual" type="number" step="0.01" min="0.01" required>
+    </div>
+    <div class="campo">
+      <label for="rolar-venc-atual">Vencimento (AAAAMMDD)</label>
+      <input id="rolar-venc-atual" type="text" pattern="\d{8}" placeholder="20261218" required>
+    </div>
+    <div class="campo">
+      <label for="rolar-premio-atual">Prêmio (R$/ação)</label>
+      <input id="rolar-premio-atual" type="number" step="0.01" min="0.01" required>
+    </div>
+    <div class="campo">
+      <label for="rolar-qtd-atual">Quantidade (contratos)</label>
+      <input id="rolar-qtd-atual" type="number" step="1" min="1" required value="1">
+    </div>
+    <div class="campo">
+      <label for="rolar-dias-atual">Dias até vencimento</label>
+      <input id="rolar-dias-atual" type="number" step="1" min="1" required value="30">
+    </div>
+
+    <h3 class="espaco-topo">Nova posição (a abrir)</h3>
+    <div class="campo">
+      <label for="rolar-tipo-nova">Tipo</label>
+      <select id="rolar-tipo-nova">
+        <option value="call">Call</option>
+        <option value="put">Put</option>
+      </select>
+    </div>
+    <div class="campo">
+      <label for="rolar-strike-nova">Strike (R$)</label>
+      <input id="rolar-strike-nova" type="number" step="0.01" min="0.01" required>
+    </div>
+    <div class="campo">
+      <label for="rolar-venc-nova">Vencimento (AAAAMMDD)</label>
+      <input id="rolar-venc-nova" type="text" pattern="\d{8}" placeholder="20270115" required>
+    </div>
+    <div class="campo">
+      <label for="rolar-premio-nova">Prêmio (R$/ação)</label>
+      <input id="rolar-premio-nova" type="number" step="0.01" min="0.01" required>
+    </div>
+    <div class="campo">
+      <label for="rolar-qtd-nova">Quantidade (contratos)</label>
+      <input id="rolar-qtd-nova" type="number" step="1" min="1" required value="1">
+    </div>
+    <div class="campo">
+      <label for="rolar-dias-nova">Dias até vencimento</label>
+      <input id="rolar-dias-nova" type="number" step="1" min="1" required value="30">
+    </div>
+
+    <div class="campo">
+      <label for="rolar-preco-ativo">Preço do ativo (R$)</label>
+      <input id="rolar-preco-ativo" type="number" step="0.01" min="0.01" required value="{{ analise.preco if analise else 100 }}">
+    </div>
+    <div class="campo">
+      <label for="rolar-taxa">Taxa a.a. (decimal)</label>
+      <input id="rolar-taxa" type="number" step="0.001" min="0" max="1" value="0.15">
+    </div>
+    <div class="acoes"><button type="submit">Calcular rolagem</button></div>
+  </form>
+
+  <div id="rolar-resultado" class="ajuda escondido espaco-topo">
+    <h3>Resultado da Rolagem</h3>
+    <div id="rolar-alertas" class="ajuda aviso escondido"></div>
+    <table>
+      <tbody>
+        <tr><td>Prêmio líquido por ação</td><td class="num" id="rolar-r-premio-liquido">—</td></tr>
+        <tr><td>Caixa líquido total (R$)</td><td class="num" id="rolar-r-caixa-liquido">—</td></tr>
+        <tr><td>Break-even novo</td><td class="num" id="rolar-r-break-even">—</td></tr>
+        <tr><td>Ganho máx. novo</td><td class="num" id="rolar-r-ganho-max">—</td></tr>
+        <tr><td>Perda máx. nova</td><td class="num" id="rolar-r-perda-max">—</td></tr>
+        <tr><td>Se exercido: preço efetivo</td><td class="num" id="rolar-r-preco-efetivo">—</td></tr>
+      </tbody>
+    </table>
+    <details class="espaco-topo">
+      <summary>Deltas de gregas (nova − atual)</summary>
+      <table>
+        <tbody>
+          <tr><td>Delta</td><td class="num" id="rolar-r-delta">—</td></tr>
+          <tr><td>Gamma</td><td class="num" id="rolar-r-gamma">—</td></tr>
+          <tr><td>Theta (R$/dia)</td><td class="num" id="rolar-r-theta">—</td></tr>
+          <tr><td>Vega (R$/% vol)</td><td class="num" id="rolar-r-vega">—</td></tr>
+          <tr><td>Rho (R$/% taxa)</td><td class="num" id="rolar-r-rho">—</td></tr>
+        </tbody>
+      </table>
+    </details>
+  </div>
+  <div id="rolar-erro" class="na escondido espaco-topo"></div>
+</section>
+
+<script>
+(function() {
+  const form = document.getElementById('form-rolar');
+  const resultado = document.getElementById('rolar-resultado');
+  const erro = document.getElementById('rolar-erro');
+  const alertasDiv = document.getElementById('rolar-alertas');
+  const fmt = (v, casas = 6) => v === null || v === undefined ? '—' : v.toLocaleString('pt-BR', {minimumFractionDigits: casas, maximumFractionDigits: casas});
+  const fmtMoeda = (v) => v === null || v === undefined ? '—' : 'R$ ' + v.toLocaleString('pt-BR', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+
+  if (!form) return;
+
+  // Preenche campos com dados da análise se houver
+  {% if analise and analise.cadeia %}
+  const primeiraOtm = '{{ analise.otm[0].ticker if analise.otm else "" }}';
+  const primeiroTipo = '{{ analise.otm[0].tipo if analise.otm else "call" }}';
+  const primeiroStrike = {{ analise.otm[0].strike if analise.otm else 100 }};
+  const primeiroVenc = '{{ analise.otm[0].vencimento if analise.otm else "" }}';
+  const primeiroPremio = {{ analise.otm[0].premio if analise.otm else 2.0 }};
+  const primeiroDias = {{ analise.otm[0].dias if analise.otm else 30 }};
+
+  if (primeiraOtm) {
+    document.getElementById('rolar-tipo-atual').value = primeiroTipo;
+    document.getElementById('rolar-strike-atual').value = primeiroStrike;
+    document.getElementById('rolar-venc-atual').value = primeiroVenc;
+    document.getElementById('rolar-premio-atual').value = primeiroPremio;
+    document.getElementById('rolar-dias-atual').value = primeiroDias;
+
+    // Nova posição: mesmo strike, vencimento +30 dias, prêmio estimado
+    document.getElementById('rolar-tipo-nova').value = primeiroTipo;
+    document.getElementById('rolar-strike-nova').value = primeiroStrike;
+    document.getElementById('rolar-venc-nova').value = primeiroVenc;
+    document.getElementById('rolar-premio-nova').value = (primeiroPremio * 1.3).toFixed(2); // estimativa grosseira
+    document.getElementById('rolar-dias-nova').value = primeiroDias + 30;
+  }
+  {% endif %}
+
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    erro.classList.add('escondido');
+    resultado.classList.add('escondido');
+    alertasDiv.classList.add('escondido');
+    alertasDiv.innerHTML = '';
+    const btn = form.querySelector('button[type=submit]');
+    btn.disabled = true;
+    btn.textContent = 'Calculando...';
+    try {
+      const body = {
+        posicao_atual: {
+          tipo: form['rolar-tipo-atual'].value,
+          strike: parseFloat(form['rolar-strike-atual'].value),
+          vencimento: form['rolar-venc-atual'].value,
+          premio: parseFloat(form['rolar-premio-atual'].value),
+          quantidade: parseInt(form['rolar-qtd-atual'].value, 10),
+          dias: parseInt(form['rolar-dias-atual'].value, 10)
+        },
+        nova_posicao: {
+          tipo: form['rolar-tipo-nova'].value,
+          strike: parseFloat(form['rolar-strike-nova'].value),
+          vencimento: form['rolar-venc-nova'].value,
+          premio: parseFloat(form['rolar-premio-nova'].value),
+          quantidade: parseInt(form['rolar-qtd-nova'].value, 10),
+          dias: parseInt(form['rolar-dias-nova'].value, 10)
+        },
+        preco_ativo: parseFloat(form['rolar-preco-ativo'].value),
+        taxa: parseFloat(form['rolar-taxa'].value) || 0.15
+      };
+      const resp = await fetch('/api/opcoes/rolar', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(body)
+      });
+      if (!resp.ok) {
+        const data = await resp.json().catch(() => ({erro: 'erro desconhecido'}));
+        throw new Error(data.erro || `HTTP ${resp.status}`);
+      }
+      const data = await resp.json();
+      // Alertas
+      if (data.alertas && data.alertas.length > 0) {
+        alertasDiv.innerHTML = '<strong>Atenção:</strong><ul>' + data.alertas.map(a => '<li>' + a + '</li>').join('') + '</ul>';
+        alertasDiv.classList.remove('escondido');
+      }
+      // Resultados
+      document.getElementById('rolar-r-premio-liquido').textContent = fmtMoeda(data.premio_liquido_por_acao);
+      document.getElementById('rolar-r-caixa-liquido').textContent = fmtMoeda(data.caixa_liquido);
+      document.getElementById('rolar-r-break-even').textContent = fmtMoeda(data.break_even_novo);
+      document.getElementById('rolar-r-ganho-max').textContent = data.ganho_max_novo === null ? 'Ilimitado (call)' : fmtMoeda(data.ganho_max_novo);
+      document.getElementById('rolar-r-perda-max').textContent = fmtMoeda(data.perda_max_nova);
+      document.getElementById('rolar-r-preco-efetivo').textContent = fmtMoeda(data.se_exercido_preco_efetivo);
+      // Gregas delta
+      const gd = data.gregas_delta;
+      document.getElementById('rolar-r-delta').textContent = fmt(gd.delta, 4);
+      document.getElementById('rolar-r-gamma').textContent = fmt(gd.gamma, 6);
+      document.getElementById('rolar-r-theta').textContent = fmtMoeda(gd.theta);
+      document.getElementById('rolar-r-vega').textContent = fmtMoeda(gd.vega);
+      document.getElementById('rolar-r-rho').textContent = fmtMoeda(gd.rho);
+      resultado.classList.remove('escondido');
+    } catch (err) {
+      erro.textContent = err.message;
+      erro.classList.remove('escondido');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Calcular rolagem';
+    }
+  });
+})();
+</script>
+
 <form method="get" action="/opcoes" class="filtros">
   <div class="campo">
     <label for="ativo">Ativo</label>
@@ -154,6 +462,7 @@
           <th scope="col" class="num">Prêmio</th>
           <th scope="col" class="num">IV</th>
           <th scope="col" class="num">Volume</th>
+          <th scope="col">Ação</th>
         </tr>
       </thead>
       <tbody>
@@ -167,11 +476,99 @@
           <td class="num">{{ formato.moeda(item.premio) }}</td>
           <td class="num">{{ formato.percentual(item.iv * 100) if item.iv else "—" }}</td>
           <td class="num">{{ formato.inteiro(item.volume) }}</td>
+          <td>
+            <button type="button" class="usar-serie"
+                    data-ticker="{{ item.ticker }}"
+                    data-tipo="{{ item.tipo }}"
+                    data-strike="{{ item.strike }}"
+                    data-venc="{{ item.vencimento }}"
+                    data-dias="{{ item.dias }}"
+                    data-premio="{{ item.premio }}"
+                    data-iv="{{ item.iv if item.iv is not none else '' }}"
+                    data-realizada="{{ analise.realizada if analise.realizada is not none else '' }}"
+                    data-teorico="{{ item.comparacao.premio_teorico if item.comparacao and item.comparacao.premio_teorico is not none else '' }}"
+                    data-diferenca="{{ item.comparacao.diferenca_rs if item.comparacao and item.comparacao.diferenca_rs is not none else '' }}"
+                    data-diferenca-pct="{{ item.comparacao.diferenca_pct if item.comparacao and item.comparacao.diferenca_pct is not none else '' }}"
+                    data-leitura="{{ item.comparacao.leitura if item.comparacao else '' }}">Usar</button>
+          </td>
         </tr>
         {% endfor %}
       </tbody>
     </table>
   </div>
+</section>
+
+<section aria-labelledby="volatilidade">
+  <h2 id="volatilidade">Smile e mapa de volatilidade</h2>
+  <p class="ajuda">
+    O <strong>smile</strong> mostra a volatilidade implícita (IV) por strike no mesmo vencimento;
+    o <strong>mapa</strong> resume a mediana da IV por faixa de moneyness e vencimento.
+    Dados do fechamento de {{ formato.data_br(data_ref) or "—" }} (COTAHIST), não são cotações em tempo real.
+    Leitura: curva inclinada para cima nos strikes altos indica mercado pagando mais por call fora do dinheiro (OTM).
+  </p>
+  {% if analise.mapa and (analise.mapa.smile or analise.mapa.mapa) %}
+    {% if analise.mapa.smile %}
+      <p class="ajuda">Linha verde: call · Linha vermelha: put.</p>
+      <div class="smile-grade">
+        {% for venc in analise.mapa.smile[:6] %}
+          {% set pts_call = venc.pontos | selectattr("tipo", "equalto", "call") | list %}
+          {% set pts_put = venc.pontos | selectattr("tipo", "equalto", "put") | list %}
+          {% set ivs = venc.pontos | map(attribute="iv") | list %}
+          <div>
+            <h3>{{ formato.data_br(venc.vencimento) }} ({{ venc.dias }}d)</h3>
+            <svg viewBox="0 0 100 100" class="smile-svg" role="img" aria-label="Smile de volatilidade de {{ formato.data_br(venc.vencimento) }}">
+              <line class="smile-eixo" x1="6" y1="10" x2="6" y2="94" />
+              <line class="smile-eixo" x1="6" y1="94" x2="94" y2="94" />
+              {% if pts_call %}
+                <polyline class="smile-call" points="{% for p in pts_call %}{{ p.x }},{{ p.y }}{% if not loop.last %} {% endif %}{% endfor %}" />
+              {% endif %}
+              {% if pts_put %}
+                <polyline class="smile-put" points="{% for p in pts_put %}{{ p.x }},{{ p.y }}{% if not loop.last %} {% endif %}{% endfor %}" />
+              {% endif %}
+              <text class="smile-rotulo" x="8" y="9">{{ formato.percentual((ivs | max) * 100, 1) }}</text>
+              <text class="smile-rotulo" x="8" y="92">{{ formato.percentual((ivs | min) * 100, 1) }}</text>
+              <text class="smile-rotulo" x="6" y="99">{{ formato.moeda(venc.pontos[0].strike) }}</text>
+              <text class="smile-rotulo" x="94" y="99" text-anchor="end">{{ formato.moeda(venc.pontos[-1].strike) }}</text>
+            </svg>
+          </div>
+        {% endfor %}
+      </div>
+    {% else %}
+      <p class="na">Sem vencimentos com ao menos 2 séries fora do dinheiro para desenhar o smile.</p>
+    {% endif %}
+
+    <h3 class="espaco-topo">Mapa de IV por faixa de moneyness</h3>
+    {% if analise.mapa.mapa %}
+      <div class="tabela-rolagem">
+        <table class="mapa-iv">
+          <thead>
+            <tr>
+              <th scope="col">Vencimento</th>
+              {% for bucket in analise.mapa.buckets %}
+                <th scope="col">{{ bucket }}</th>
+              {% endfor %}
+            </tr>
+          </thead>
+          <tbody>
+            {% for linha in analise.mapa.mapa %}
+              <tr>
+                <td>{{ formato.data_br(linha.vencimento) }}</td>
+                {% for idx in range(linha.celulas | length) %}
+                  {% set val = linha.celulas[idx] %}
+                  {% set cls = linha.classes[idx] %}
+                  <td{% if cls %} class="{{ cls }}"{% endif %}>{{ formato.percentual(val * 100, 1) if val is not none else "—" }}</td>
+                {% endfor %}
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <p class="na">Sem dados suficientes para o mapa de volatilidade.</p>
+    {% endif %}
+  {% else %}
+    <p class="na">Sem dados suficientes de volatilidade implícita para montar o smile e o mapa.</p>
+  {% endif %}
 </section>
 
 <section aria-labelledby="double">
