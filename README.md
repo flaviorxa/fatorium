@@ -21,6 +21,8 @@ sem serviço pago.
 - **Opções da B3** (COTAHIST, fechamento do pregão): cadeia com IV, calculadora Black-Scholes com
   gregas ancorada na série real, rolagem de posição, smile/mapa de volatilidade, carteira de
   posições com P&L/delta/theta e alertas de vencimento e de IV fora da realizada.
+- **ETFs da B3**: top 20 por volume em renda variável e renda fixa, com retorno 12/24m, índice
+  replicado e a carteira do índice (fonte Investidor10).
 - **Site** em FastAPI + Jinja com tema claro/escuro, gráfico de preços e exportação CSV.
 - **Agendador** interno: coleta e rankings rodam sozinhos, com frequência e horário configuráveis
   na tela **Fontes**.

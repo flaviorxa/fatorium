@@ -29,6 +29,7 @@ JOB_IDS = (
     "estimativas",
     "rankings",
     "opcoes",
+    "etfs",
     "cvm_mensal",
     "frescor",
     "backup",
@@ -276,6 +277,16 @@ def _job_opcoes() -> dict[str, Any]:
         db.finalizar_coleta(id_coleta, status, resumo)
 
 
+def _job_etfs() -> dict[str, Any]:
+    """Catálogo de ETFs da B3 (Investidor10): liquidez, retorno e carteira."""
+
+    from app.fontes import etfs_b3
+
+    resumo = etfs_b3.coletar()
+    status = "ok" if resumo.get("status") == "ok" else "recusado"
+    return {"status": status, "tipo": "etfs", **resumo}
+
+
 def _garantir_cnpjs_fii() -> dict[str, Any] | None:
     """Captura CNPJs ausentes antes de ler a CVM (a CVM é indexada por CNPJ).
 
@@ -389,6 +400,7 @@ JOBS: dict[str, Callable[[], Any]] = {
     "estimativas": _job_estimativas,
     "rankings": _job_rankings,
     "opcoes": _job_opcoes,
+    "etfs": _job_etfs,
     "cvm_mensal": _job_cvm_mensal,
     "frescor": _job_frescor,
     "backup": _job_backup,
@@ -482,6 +494,7 @@ def criar_scheduler() -> BackgroundScheduler:
     gatilhos.update(
         {
             "opcoes": CronTrigger(day_of_week="mon-fri", hour=7, minute=5, timezone=FUSO),
+            "etfs": CronTrigger(day_of_week="mon-fri", hour=7, minute=12, timezone=FUSO),
             "cvm_mensal": CronTrigger(day=5, hour=7, minute=0, timezone=FUSO),
             "frescor": CronTrigger(hour=8, minute=10, timezone=FUSO),
             "backup": CronTrigger(hour=3, minute=20, timezone=FUSO),

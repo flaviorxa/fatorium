@@ -1,0 +1,106 @@
+{% extends "base.html" %}
+{% block titulo %}{{ item.ticker }} — ETF — FATORIUM{% endblock %}
+
+{% macro variacao(valor) -%}
+  {%- set texto = formato.percentual(valor, sinal=True) -%}
+  {%- if texto -%}
+    <span class="{{ 'valor-pos' if valor >= 0 else 'valor-neg' }}">{{ texto }}</span>
+  {%- else -%}
+    <span class="na" title="sem histórico suficiente na fonte">—</span>
+  {%- endif -%}
+{%- endmacro %}
+
+{% block conteudo %}
+<p class="trilha"><a href="/etfs">ETFs</a> / {{ item.ticker }}</p>
+<h1>{{ item.ticker }}</h1>
+<p class="ajuda">{{ item.nome }}</p>
+{% set classe = item.classe_etf or ("ETF de renda fixa" if item.tipo == "rf" else "ETF") %}
+<p class="ajuda">{{ classe }}{% if item.categoria and item.categoria != "-" %} · {{ item.categoria }}{% endif %}
+  {% if item.posicao %} · {{ item.posicao }}º por volume em {{ "renda fixa" if item.tipo == "rf" else "renda variável" }}{% endif %}
+</p>
+
+<div class="cartoes">
+  <div class="cartao cartao-destaque">
+    <span class="cartao-rotulo">Índice de referência</span>
+    <strong class="cartao-numero">{{ item.indice or "—" }}</strong>
+    <span class="cartao-detalhe">{{ "índice de renda fixa" if item.tipo == "rf" else "índice replicado pelo ETF" }}</span>
+  </div>
+  <div class="cartao">
+    <span class="cartao-rotulo">Volume mediano/dia</span>
+    <strong class="cartao-numero">{{ formato.moeda_compacta(item.volume) or "—" }}</strong>
+    <span class="cartao-detalhe">
+      {% if item.volume_dias %}{{ item.volume_dias }} pregões com negócio{% else %}sem negócio na janela{% endif %}
+    </span>
+  </div>
+  <div class="cartao">
+    <span class="cartao-rotulo">Retorno 12 meses</span>
+    <strong class="cartao-numero">{{ variacao(item.var12) }}</strong>
+    <span class="cartao-detalhe">variação de preço</span>
+  </div>
+  <div class="cartao">
+    <span class="cartao-rotulo">Retorno 24 meses</span>
+    <strong class="cartao-numero">{{ variacao(item.var24) }}</strong>
+    <span class="cartao-detalhe">variação de preço</span>
+  </div>
+  <div class="cartao">
+    <span class="cartao-rotulo">Preço</span>
+    <strong class="cartao-numero">{{ formato.moeda(item.preco) or "—" }}</strong>
+    <span class="cartao-detalhe">fechamento na fonte</span>
+  </div>
+</div>
+
+<h2>Composição do índice</h2>
+{% if item.componentes %}
+  <p class="ajuda">
+    {{ item.componentes|length }} ativo(s) na carteira divulgada, ordenados por peso.
+    Para um ETF de índice, esta é a carteira do índice que ele replica.
+  </p>
+  <div class="tabela-rolagem">
+    <table>
+      <thead>
+        <tr>
+          <th scope="col" class="num">#</th>
+          <th scope="col">Ticker</th>
+          <th scope="col">Nome</th>
+          <th scope="col">Tipo</th>
+          <th scope="col">Setor</th>
+          <th scope="col" class="num">% no ETF</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for componente in item.componentes %}
+          <tr>
+            <td class="num">{{ loop.index }}</td>
+            <td>{{ componente.ticker }}</td>
+            <td>{{ componente.nome }}</td>
+            <td>{{ componente.tipo }}</td>
+            <td>{{ componente.setor }}</td>
+            <td class="num">{{ formato.percentual(componente.peso) or "—" }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+{% elif item.tipo == "rf" %}
+  <p class="aviso">
+    ETF de renda fixa: a carteira é composta por títulos públicos e/ou
+    debêntures, não por ações de empresas. A fonte não divulga a lista de
+    títulos deste fundo.
+  </p>
+{% else %}
+  <p class="aviso">
+    A fonte não divulga a carteira deste ETF. Isso é comum em fundos de
+    commodity, criptoativos ou recém-lançados.
+  </p>
+{% endif %}
+
+<p class="ajuda">
+  Fonte: Investidor10, consultada em
+  {% if dados and dados.coletado_em %}
+    {{ formato.data_br(dados.coletado_em) }} às {{ formato.hora_br(dados.coletado_em) }}
+  {% else %}
+    {{ "agora" }}
+  {% endif %}.
+  Conteúdo informativo — não é recomendação.
+</p>
+{% endblock %}

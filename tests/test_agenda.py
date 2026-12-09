@@ -25,6 +25,7 @@ def test_jobs_registrados_com_os_gatilhos_esperados(monkeypatch, tmp_path):
         "consenso": ("mon", "19", "20", "*"),
         "estimativas": ("mon-fri", "19", "35", "*"),
         "rankings": ("mon-fri", "19", "45", "*"),
+        "etfs": ("mon-fri", "7", "12", "*"),
         "cvm_mensal": ("*", "7", "0", "5"),
         "frescor": ("*", "8", "10", "*"),
         "backup": ("*", "3", "20", "*"),
@@ -76,7 +77,7 @@ def test_frequencia_desligada_remove_so_a_cadeia(monkeypatch, tmp_path):
 
     jobs = {job.id for job in agenda.criar_scheduler().get_jobs()}
 
-    assert jobs == {"cvm_mensal", "frescor", "backup", "opcoes", "limpeza"}
+    assert jobs == {"cvm_mensal", "frescor", "backup", "opcoes", "etfs", "limpeza"}
 
 
 def test_validar_agendamento_normaliza_e_rejeita_invalidos():

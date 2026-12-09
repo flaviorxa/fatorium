@@ -279,6 +279,16 @@ a.cartao:hover {
   border-left-width: 4px;
 }
 
+.valor-pos {
+  color: var(--status-ok);
+  font-variant-numeric: tabular-nums;
+}
+
+.valor-neg {
+  color: var(--status-ruim);
+  font-variant-numeric: tabular-nums;
+}
+
 .bloco {
   border-top: 1px solid var(--borda);
   padding-top: 0.25rem;

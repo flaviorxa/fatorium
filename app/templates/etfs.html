@@ -1,0 +1,90 @@
+{% extends "base.html" %}
+{% block titulo %}ETFs brasileiros — FATORIUM{% endblock %}
+
+{% macro variacao(valor) -%}
+  {%- set texto = formato.percentual(valor, sinal=True) -%}
+  {%- if texto -%}
+    <span class="{{ 'valor-pos' if valor >= 0 else 'valor-neg' }}">{{ texto }}</span>
+  {%- else -%}
+    <span class="na" title="sem histórico suficiente na fonte">—</span>
+  {%- endif -%}
+{%- endmacro %}
+
+{% macro tabela(itens, janela) -%}
+<div class="tabela-rolagem">
+  <table>
+    <thead>
+      <tr>
+        <th scope="col" class="num">#</th>
+        <th scope="col">Ticker</th>
+        <th scope="col">Nome</th>
+        <th scope="col">Índice</th>
+        <th scope="col">Categoria</th>
+        <th scope="col" class="num" title="Mediana do volume financeiro por pregão nos últimos {{ janela }} pregões">Volume/dia</th>
+        <th scope="col" class="num">Retorno 12m</th>
+        <th scope="col" class="num">Retorno 24m</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for item in itens %}
+        <tr>
+          <td class="num">{{ item.posicao }}</td>
+          <td><a href="/etfs/{{ item.ticker }}">{{ item.ticker }}</a></td>
+          <td>{{ item.nome }}</td>
+          <td>{{ item.indice or "—" }}</td>
+          <td>{{ item.categoria if item.categoria and item.categoria != "-" else "—" }}</td>
+          <td class="num">{{ formato.moeda_compacta(item.volume) or "—" }}</td>
+          <td class="num">{{ variacao(item.var12) }}</td>
+          <td class="num">{{ variacao(item.var24) }}</td>
+        </tr>
+      {% else %}
+        <tr><td colspan="8">Nenhum ETF neste grupo.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{%- endmacro %}
+
+{% block conteudo %}
+<p class="trilha"><a href="/">Dashboard</a> / ETFs</p>
+<h1>ETFs brasileiros</h1>
+<p class="ajuda">
+  Todos os ETFs listados na B3, divididos em renda variável e renda fixa.
+  Em cada grupo aparecem os 20 primeiros por volume de negociação. O volume é a
+  mediana do financeiro diário (21 pregões na renda variável; 126 na renda fixa,
+  onde muitos fundos não negociam todo dia). Clique no ticker para ver o índice
+  e a carteira que o ETF replica.
+</p>
+
+{% if aviso %}<p class="aviso">{{ aviso }}</p>{% endif %}
+
+{% if not dados or not dados.rv %}
+  <p class="aviso">
+    Os dados de ETFs ainda não foram coletados. A coleta consulta a listagem,
+    o volume e a carteira de cada fundo na fonte; leva cerca de três minutos.
+  </p>
+  <form method="post" action="/etfs/atualizar">
+    <button type="submit">Coletar agora</button>
+  </form>
+{% else %}
+  <p class="ajuda">
+    {{ dados.total }} ETFs no catálogo · atualizado em
+    {{ formato.data_br(dados.coletado_em) }} às {{ formato.hora_br(dados.coletado_em) }}
+    · fonte: {{ dados.fonte }}. Retornos são variação de preço, sem proventos.
+  </p>
+  <form method="post" action="/etfs/atualizar"
+        data-confirmar="Atualizar o catálogo consulta ~240 ETFs na fonte e pode levar um minuto. Continuar?">
+    <button type="submit">Atualizar dados</button>
+  </form>
+
+  <h2>Renda variável</h2>
+  {{ tabela(dados.rv, dados.janela_rv) }}
+
+  <h2>Renda fixa</h2>
+  {{ tabela(dados.rf, dados.janela_rf) }}
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+  <script src="/static/confirmar.js?v={{ versao_estatica() }}" defer></script>
+{% endblock %}

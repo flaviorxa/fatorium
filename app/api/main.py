@@ -34,7 +34,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from app import agenda, alertas, config, db, manutencao, posicoes, universo
-from app.fontes import cvm, msn
+from app.fontes import cvm, etfs_b3, msn
 from app.motor import (
     backtest,
     consolidado,
@@ -2207,6 +2207,55 @@ async def fechar_posicao(posicao_id: int, request: Request) -> RedirectResponse:
             url=f"/posicoes?{urlencode({'erro': str(exc)})}", status_code=303
         )
     return RedirectResponse(url="/posicoes", status_code=303)
+
+
+@app.get("/etfs", response_class=HTMLResponse)
+def pagina_etfs(request: Request) -> HTMLResponse:
+    dados = etfs_b3.carregar()
+    return templates.TemplateResponse(
+        request=request,
+        name="etfs.html",
+        context=_contexto(
+            request,
+            dados=dados,
+            aviso=request.query_params.get("aviso"),
+        ),
+    )
+
+
+@app.get("/etfs/{ticker}", response_class=HTMLResponse)
+def pagina_etf(request: Request, ticker: str) -> HTMLResponse:
+    dados = etfs_b3.carregar()
+    item = etfs_b3.encontrar(dados, ticker)
+    if item is None or "componentes" not in item:
+        try:
+            item = etfs_b3.detalhar(ticker, dados)
+        except (ValueError, LookupError) as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except Exception as exc:  # noqa: BLE001 - a fonte fora do ar não é 500 do app
+            logger.warning("etfs: detalhe ao vivo de %s falhou: %s", ticker, exc)
+            raise HTTPException(
+                status_code=502, detail="fonte do ETF indisponível no momento"
+            ) from exc
+    return templates.TemplateResponse(
+        request=request,
+        name="etf.html",
+        context=_contexto(request, item=item, dados=dados),
+    )
+
+
+def _coletar_etfs() -> None:
+    try:
+        etfs_b3.coletar()
+    except Exception:  # noqa: BLE001 - a página continua servindo o cache anterior
+        logger.exception("falha na coleta de ETFs")
+
+
+@app.post("/etfs/atualizar")
+def atualizar_etfs(background: BackgroundTasks) -> RedirectResponse:
+    background.add_task(_coletar_etfs)
+    aviso = "Coleta de ETFs iniciada; recarregue em cerca de três minutos."
+    return RedirectResponse(url=f"/etfs?{urlencode({'aviso': aviso})}", status_code=303)
 
 
 @app.get("/ativos", response_class=HTMLResponse)

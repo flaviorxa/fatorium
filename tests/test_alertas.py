@@ -137,6 +137,7 @@ def test_api_pagina_e_marcacao_de_lido(monkeypatch, tmp_path):
             "frescor",
             "backup",
             "opcoes",
+            "etfs",
             "limpeza",
             }
 

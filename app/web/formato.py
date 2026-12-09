@@ -91,6 +91,18 @@ def moeda(valor: Any, casas: int = 2) -> str | None:
     return f"R$ {texto}"
 
 
+def moeda_compacta(valor: Any) -> str | None:
+    """Valor monetário curto para tabela: ``R$ 786,1 mi``."""
+
+    convertido = _numero(valor)
+    if convertido is None:
+        return None
+    for limite, sufixo in ((1_000_000_000, "bi"), (1_000_000, "mi"), (1_000, "mil")):
+        if abs(convertido) >= limite:
+            return f"R$ {numero(convertido / limite, casas=1)} {sufixo}"
+    return moeda(convertido)
+
+
 def percentual(valor: Any, casas: int = 2, sinal: bool = False) -> str | None:
     """Percentual com duas casas e vírgula: ``12,34%``."""
 
