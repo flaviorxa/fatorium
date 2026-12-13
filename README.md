@@ -28,6 +28,17 @@ sem serviço pago.
   na tela **Fontes**.
 - **SQLite** (WAL) como banco — um arquivo, fácil de copiar e fazer backup.
 
+## Backtest de 5 anos (2021–2026)
+
+Testamos o **Ranking Consolidado Top 10** com rebalanceamento semestral sobre toda a B3 líquida (205 ações > R$ 1M/dia) e sobre a carteira do Ibovespa (76 ações), reconstruindo os fundamentos ponto-no-tempo via DFP/ITR da CVM (`DT_RECEB <= data`), com custo operacional de 10 bps por giro:
+
+- **B3 > R$ 1M/dia (Equal-Weight):** +14,6% (2,8% a.a.)
+- **Ibovespa (`^BVSP`):** +53,8% (9,0% a.a.)
+- **FATORIUM Top 10 na B3 > R$ 1M:** **+76,2%** (9 listas, c/ `trend_template`) e **+99,4%** (8 listas, s/ `trend_template`)
+- **FATORIUM Top 10 no IBOV:** **+65,3%** (9 listas) e **+89,1%** (8 listas, s/ `trend_template`)
+
+Veja o estudo completo, as 10 carteiras semestrais, a metodologia e as limitações em [docs/backtest-5-anos.md](docs/backtest-5-anos.md).
+
 ## Instalação rápida (Docker)
 
 Padrão, sem login (acesso livre para quem alcançar a porta — use em rede local ou atrás de proxy/VPN):
