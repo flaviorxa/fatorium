@@ -34,6 +34,7 @@ CONFIG_PERSONALIZADO: dict[str, Any] = {
     "listas": [],
     "dedup": False,
     "min_listas": 1,
+    "ordem": "percentis",
 }
 
 
@@ -332,6 +333,9 @@ def consolidar_personalizado(
     except (TypeError, ValueError):
         min_listas = int(CONFIG_PERSONALIZADO["min_listas"])
     dedup = bool(base.get("dedup", False))
+    ordem = str(base.get("ordem") or "percentis").strip().lower()
+    if ordem not in {"percentis", "classico"}:
+        ordem = "percentis"
 
     resultado: list[dict[str, Any]] = []
     for item in _percentis(validas).values():
@@ -345,13 +349,22 @@ def consolidar_personalizado(
         item["indicadores"] = indicadores
         resultado.append(item)
 
-    resultado.sort(
-        key=lambda item: (
-            -item["pontuacao"],
-            -item["listas"],
-            item["ticker"],
+    if ordem == "classico":
+        resultado.sort(
+            key=lambda item: (
+                -item["listas"],
+                -item["pontuacao"],
+                item["ticker"],
+            )
         )
-    )
+    else:
+        resultado.sort(
+            key=lambda item: (
+                -item["pontuacao"],
+                -item["listas"],
+                item["ticker"],
+            )
+        )
     if dedup:
         resultado = _deduplicar(resultado)
     return resultado

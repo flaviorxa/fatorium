@@ -1433,6 +1433,14 @@ def test_consolidado_modo_personalizado_e_classico(cliente):
     assert resposta_pers.status_code == 200
     assert "Personalizado" in resposta_pers.text
     assert re.search(r'value="graham"[^>]*checked', resposta_pers.text)
+    assert 'name="ordem"' in resposta_pers.text
+    assert "Padrão do Clássico" in resposta_pers.text
+
+    resposta_ordem = cliente.get(
+        "/rankings/consolidado?modo=personalizado&listas=graham&ordem=classico"
+    )
+    assert resposta_ordem.status_code == 200
+    assert 'value="classico" selected' in resposta_ordem.text
 
     resposta_classico = cliente.get("/rankings/consolidado?modo=classico")
 

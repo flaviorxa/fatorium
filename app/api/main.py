@@ -1599,6 +1599,9 @@ def pagina_ranking_consolidado(request: Request) -> HTMLResponse:
         # não premiar quem aparece numa lista só; com uma lista, 1 continua valendo.
         padrao_min = min(2, max(1, len(selecionadas)))
     min_listas = _min_listas(params.get("min_listas"), padrao_min)
+    ordem = str(params.get("ordem") or "percentis").strip().lower()
+    if ordem not in {"percentis", "classico"}:
+        ordem = "percentis"
 
     if modo == "classico":
         itens = _consolidado(min_listas, classe)
@@ -1610,7 +1613,12 @@ def pagina_ranking_consolidado(request: Request) -> HTMLResponse:
             itens = [item for item in itens if item.get("classe") == classe]
     else:
         itens = consolidado.consolidar_personalizado(
-            {"listas": selecionadas, "dedup": dedup, "min_listas": min_listas}
+            {
+                "listas": selecionadas,
+                "dedup": dedup,
+                "min_listas": min_listas,
+                "ordem": ordem,
+            }
         )
         if classe:
             itens = [item for item in itens if item.get("classe") == classe]
@@ -1654,6 +1662,7 @@ def pagina_ranking_consolidado(request: Request) -> HTMLResponse:
             opcoes_classes=consultas.CLASSES,
             gerado_em=datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
             modo=modo,
+            ordem=ordem,
             trend=trend,
             dedup=dedup,
             listas_disponiveis=[

@@ -364,6 +364,25 @@ def test_personalizado_escolhe_listas_e_dedup(monkeypatch, tmp_path):
     assert all(item["ticker"] != "HGLG11" for item in sem_dedup)
 
 
+def test_personalizado_ordem_percentis_ou_classico(monkeypatch, tmp_path):
+    _banco(monkeypatch, tmp_path)
+    _gravar_ranking("graham", _lista(["PETR4", "VALE3", "AAAA3"]))
+    _gravar_ranking("bazin", _lista(["VALE3", "BBBB3", "CCCC3"]))
+
+    percentis = consolidado.consolidar_personalizado(
+        {"listas": ["graham", "bazin"], "min_listas": 1, "ordem": "percentis"}
+    )
+    classico = consolidado.consolidar_personalizado(
+        {"listas": ["graham", "bazin"], "min_listas": 1, "ordem": "classico"}
+    )
+
+    assert percentis[0]["ticker"] == "PETR4"
+    assert percentis[1]["ticker"] == "VALE3"
+    assert classico[0]["ticker"] == "VALE3"
+    assert classico[0]["listas"] == 2
+    assert classico[1]["ticker"] == "PETR4"
+
+
 def test_sugerir_rebalanceamento_top10():
     itens = [
         {"ticker": "AAAA3", "preco": 10.0},

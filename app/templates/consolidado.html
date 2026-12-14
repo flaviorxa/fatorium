@@ -9,6 +9,7 @@
 {% set sufixo = "" %}
 {% if min_listas %}{% set sufixo = sufixo ~ "&min_listas=" ~ min_listas %}{% endif %}
 {% if classe %}{% set sufixo = sufixo ~ "&classe=" ~ classe %}{% endif %}
+{% if modo == "personalizado" and ordem != "percentis" %}{% set sufixo = sufixo ~ "&ordem=" ~ ordem %}{% endif %}
 <nav class="abas" aria-label="Modos do consolidado">
   <a href="/rankings/consolidado?modo=classico{{ sufixo }}" {% if modo == "classico" %}aria-current="page"{% endif %}>Clássico</a>
   <a href="/rankings/consolidado?modo=equilibrado{{ sufixo }}" {% if modo == "equilibrado" %}aria-current="page"{% endif %}>Equilibrado</a>
@@ -28,7 +29,9 @@
   <p class="ajuda">
     Calcula em memória a média dos percentis apenas sobre as listas escolhidas
     abaixo. Entram apenas ativos presentes em pelo menos {{ min_listas }} delas
-    (ajuste em "Mínimo de listas"; com mais de uma lista o padrão é 2). Os filtros
+    (ajuste em "Mínimo de listas"; com mais de uma lista o padrão é 2). A ordem
+    padrão é pela média de percentis; escolhendo "Padrão do Clássico", entram
+    primeiro os ativos presentes em mais listas e depois a pontuação. Os filtros
     geram uma URL compartilhável.
   </p>
 {% else %}
@@ -86,6 +89,13 @@
         <input type="checkbox" name="dedup" value="1" {% if dedup %}checked{% endif %}>
         1 ação por empresa
       </label>
+    </div>
+    <div class="campo">
+      <label for="ordem">Ordenação</label>
+      <select id="ordem" name="ordem">
+        <option value="percentis" {% if ordem != "classico" %}selected{% endif %}>Média de percentis</option>
+        <option value="classico" {% if ordem == "classico" %}selected{% endif %}>Padrão do Clássico (mais listas primeiro)</option>
+      </select>
     </div>
   {% endif %}
   <div class="acoes">
@@ -182,6 +192,9 @@
       <input type="hidden" name="dedup" value="{{ 1 if dedup else 0 }}">
     {% elif modo == "personalizado" and dedup %}
       <input type="hidden" name="dedup" value="1">
+    {% endif %}
+    {% if modo == "personalizado" and ordem != "percentis" %}
+      <input type="hidden" name="ordem" value="{{ ordem }}">
     {% endif %}
     {% if modo == "personalizado" %}
       <input type="hidden" name="listas_presente" value="1">
