@@ -13,7 +13,10 @@ sem serviço pago.
 ## O que tem dentro
 
 - **Coleta** de cotações, proventos e fundamentos: Yahoo Finance (via `yfinance`), Fundamentus,
-  CVM (informes diários), Status Invest, Funds Explorer, MSN e OKX para o par em reais.
+  CVM (DFP/ITR de ações e informes de FIIs), Status Invest, Funds Explorer, MSN e OKX para o par
+  em reais.
+- **Qualidade e crescimento**: conversão de caixa (fluxo operacional da DFC/MI) e estabilidade do
+  ROE em até 5 anos calculadas da DFP/ITR da CVM, com defasagem máxima de 210 dias.
 - **Indicadores**: P/L, P/VP, DY, EV/EBITDA, margens, dívida, Bazin, Graham, retorno total 12m,
   regularidade de proventos 24m, técnicos (médias, RSI, bandas) e Trend Template.
 - **Rankings** por estratégia (dividendos, valor, qualidade, FIIs, LTM), screening com filtros,

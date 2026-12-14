@@ -134,6 +134,7 @@ def test_api_pagina_e_marcacao_de_lido(monkeypatch, tmp_path):
             "estimativas",
             "rankings",
             "cvm_mensal",
+            "cvm_acoes",
             "frescor",
             "backup",
             "opcoes",

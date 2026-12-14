@@ -18,6 +18,7 @@ from app.fontes import (
     coinmetrics,
     cripto,
     cvm,
+    cvm_dfp,
     fundamentus_br,
     fundsexplorer,
     genial,
@@ -278,6 +279,12 @@ def coletar_opcoes() -> dict[str, Any]:
     from app.fontes import opcoes_b3
 
     return opcoes_b3.coletar()
+
+
+def coletar_cvm_acoes() -> dict[str, Any]:
+    """Coleta fluxo de caixa, ações e ROE histórico via DFP da CVM."""
+
+    return cvm_dfp.coletar()
 
 
 def coletar_consenso(tickers: list[str]) -> dict[str, Any]:
@@ -596,6 +603,11 @@ def main() -> None:
         action="store_true",
         help="coleta apenas a cadeia de opções da B3 (COTAHIST)",
     )
+    parser.add_argument(
+        "--cvm-acoes",
+        action="store_true",
+        help="coleta apenas fundamentos contábeis de ações via CVM (DFP)",
+    )
     args = parser.parse_args()
 
     if args.tickers:
@@ -603,7 +615,9 @@ def main() -> None:
     else:
         tickers = list(config.ler_universo().keys())
 
-    if args.opcoes:
+    if args.cvm_acoes:
+        tipo = "cvm_acoes"
+    elif args.opcoes:
         tipo = "opcoes"
     elif args.btg:
         tipo = "btg"
@@ -618,7 +632,9 @@ def main() -> None:
         print("coleta já em andamento")
         return
     try:
-        if args.opcoes:
+        if args.cvm_acoes:
+            resumo = coletar_cvm_acoes()
+        elif args.opcoes:
             resumo = coletar_opcoes()
         elif args.consenso:
             resumo = coletar_consenso(tickers)
@@ -631,7 +647,10 @@ def main() -> None:
     except Exception as exc:  # noqa: BLE001 - registra e propaga
         db.finalizar_coleta(id_coleta, "falha", {"erro": f"{type(exc).__name__}: {exc}"})
         raise
-    status = "ok" if resumo.get("falhas", 0) == 0 else "parcial"
+    if args.cvm_acoes:
+        status = "ok" if not resumo.get("erros") else "falha"
+    else:
+        status = "ok" if resumo.get("falhas", 0) == 0 else "parcial"
     db.finalizar_coleta(id_coleta, status, resumo)
 
     # Ranking é retrato gravado no banco: sem regerar, a tela continua com o

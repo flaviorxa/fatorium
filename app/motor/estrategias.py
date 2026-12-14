@@ -8,6 +8,7 @@ versionada. Sem dado essencial a estratégia não pontua: devolve
 
 from __future__ import annotations
 
+import json
 import math
 import statistics
 import unicodedata
@@ -1265,6 +1266,11 @@ def dividendos(ativo: dict[str, Any], config: dict[str, Any]) -> dict[str, Any]:
 
 def _desvio_roe(ativo: dict[str, Any]) -> float | None:
     historico = ativo.get("historico_roes") or ativo.get("roes_historicos")
+    if isinstance(historico, str):
+        try:
+            historico = json.loads(historico)
+        except (ValueError, TypeError):
+            return None
     if not isinstance(historico, (list, tuple)):
         return None
     valores = [numero for numero in (_num(item) for item in historico) if numero is not None]

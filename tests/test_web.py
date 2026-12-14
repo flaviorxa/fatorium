@@ -1508,4 +1508,11 @@ def test_universo_preset_ibov_substitui_lista(cliente, monkeypatch, tmp_path):
     assert "Carteira IBOV" in arquivo.read_text(encoding="utf-8")
 
 
+def test_pagina_fontes_mostra_botao_cvm_dfp(cliente):
+    resposta = cliente.get("/fontes")
+
+    assert resposta.status_code == 200
+    assert "Atualizar CVM (DFP)" in resposta.text
+
+
 

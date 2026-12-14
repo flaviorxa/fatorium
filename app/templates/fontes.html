@@ -139,9 +139,11 @@
       <button type="submit" name="fonte" value="estimativas">Baixar preços-alvo (BTG + Genial)</button>
       <button type="submit" name="fonte" value="consenso">Baixar consenso MSN</button>
       <button type="submit" name="fonte" value="opcoes">Baixar opções da B3</button>
+      <button type="submit" name="fonte" value="cvm_acoes">Atualizar CVM (DFP)</button>
     </div>
   </form>
   <p class="ajuda">O job semanal de segunda (19:35) baixa as duas fontes de preço-alvo; estes botões disparam a coleta na hora.</p>
+  <p class="ajuda">Atualizar CVM (DFP) lê os ZIPs anuais de DFP da CVM: fluxo de caixa operacional, histórico de ROE e ações em tesouraria; roda também aos sábados 06:30.</p>
 
   <h3>Stock Guide do BTG (Excel)</h3>
   <form method="post" action="/fontes/planilha-btg" enctype="multipart/form-data" class="filtros">
