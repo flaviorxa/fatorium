@@ -27,8 +27,9 @@
 {% elif modo == "personalizado" %}
   <p class="ajuda">
     Calcula em memória a média dos percentis apenas sobre as listas escolhidas
-    abaixo (entra quem aparece em pelo menos 1 delas). Os filtros geram uma URL
-    compartilhável.
+    abaixo. Entram apenas ativos presentes em pelo menos {{ min_listas }} delas
+    (ajuste em "Mínimo de listas"; com mais de uma lista o padrão é 2). Os filtros
+    geram uma URL compartilhável.
   </p>
 {% else %}
   <p class="ajuda">
@@ -42,12 +43,10 @@
 
 <form method="get" action="/rankings/consolidado" class="filtros">
   <input type="hidden" name="modo" value="{{ modo }}">
-  {% if modo != "personalizado" %}
-    <div class="campo">
+  <div class="campo">
       <label for="min_listas">Mínimo de listas</label>
       <input id="min_listas" name="min_listas" type="number" min="1" value="{{ min_listas }}">
     </div>
-  {% endif %}
   <div class="campo">
     <label for="classe">Classe</label>
     <select id="classe" name="classe">
@@ -96,7 +95,7 @@
 
 <p class="ajuda">
   {% if modo == "personalizado" %}
-    {{ itens|length }} ativo(s) nas listas selecionadas ·
+    {{ itens|length }} ativo(s) com {{ min_listas }} ou mais listas nas selecionadas ·
   {% else %}
     {{ itens|length }} ativo(s) com {{ min_listas }} ou mais listas ·
   {% endif %}
@@ -172,9 +171,7 @@
   <h2 id="rebalanceamento">Rebalanceamento</h2>
   <form method="get" action="/rankings/consolidado" class="filtros">
     <input type="hidden" name="modo" value="{{ modo }}">
-    {% if modo != "personalizado" %}
-      <input type="hidden" name="min_listas" value="{{ min_listas }}">
-    {% endif %}
+    <input type="hidden" name="min_listas" value="{{ min_listas }}">
     {% if classe %}
       <input type="hidden" name="classe" value="{{ classe }}">
     {% endif %}

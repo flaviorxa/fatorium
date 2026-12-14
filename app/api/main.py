@@ -1559,7 +1559,6 @@ def pagina_ranking_consolidado(request: Request) -> HTMLResponse:
     modo = params.get("modo") or "classico"
     if modo not in {"classico", "equilibrado", "personalizado"}:
         modo = "classico"
-    min_listas = _min_listas(params.get("min_listas"))
     classe = params.get("classe") or None
     listas_disponiveis = consolidado.listas_consideradas()
     trend = params.get("trend") in {"1", "on", "true"}
@@ -1594,6 +1593,13 @@ def pagina_ranking_consolidado(request: Request) -> HTMLResponse:
     else:
         selecionadas = []
 
+    padrao_min = 3
+    if modo == "personalizado":
+        # Com mais de uma lista, o padrão exige presença em pelo menos 2 para
+        # não premiar quem aparece numa lista só; com uma lista, 1 continua valendo.
+        padrao_min = min(2, max(1, len(selecionadas)))
+    min_listas = _min_listas(params.get("min_listas"), padrao_min)
+
     if modo == "classico":
         itens = _consolidado(min_listas, classe)
     elif modo == "equilibrado":
@@ -1604,7 +1610,7 @@ def pagina_ranking_consolidado(request: Request) -> HTMLResponse:
             itens = [item for item in itens if item.get("classe") == classe]
     else:
         itens = consolidado.consolidar_personalizado(
-            {"listas": selecionadas, "dedup": dedup}
+            {"listas": selecionadas, "dedup": dedup, "min_listas": min_listas}
         )
         if classe:
             itens = [item for item in itens if item.get("classe") == classe]

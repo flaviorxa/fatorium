@@ -1440,6 +1440,24 @@ def test_consolidado_modo_personalizado_e_classico(cliente):
     assert "Cobertura" not in resposta_classico.text
 
 
+def test_personalizado_min_listas_filtra_e_aparece_no_formulario(cliente):
+    _inserir_ranking(ticker="VALE3", estrategia="bazin")
+
+    padrao = cliente.get(
+        "/rankings/consolidado?modo=personalizado&listas=graham,bazin"
+    )
+    assert padrao.status_code == 200
+    assert 'name="min_listas"' in padrao.text
+    assert 'name="min_listas" type="number" min="1" value="2"' in padrao.text
+    assert "0 ativo(s) com 2 ou mais listas" in padrao.text
+
+    todos = cliente.get(
+        "/rankings/consolidado?modo=personalizado&listas=graham,bazin&min_listas=1"
+    )
+    assert todos.status_code == 200
+    assert "2 ativo(s) com 1 ou mais listas" in todos.text
+
+
 def test_pagina_estrategias_salva_piso_de_liquidez(cliente):
     pagina = cliente.get("/estrategias")
     assert pagina.status_code == 200
