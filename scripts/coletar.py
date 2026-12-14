@@ -287,6 +287,12 @@ def coletar_cvm_acoes() -> dict[str, Any]:
     return cvm_dfp.coletar()
 
 
+def coletar_cvm_historicos(anos: list[int] | None = None) -> dict[str, Any]:
+    """Coleta série histórica anual de DFP da CVM para o backtest PIT."""
+
+    return cvm_dfp.coletar_historico(anos=anos)
+
+
 def coletar_consenso(tickers: list[str]) -> dict[str, Any]:
     """Coleta apenas o consenso de analistas do MSN, em paralelo (3 workers)."""
 
@@ -608,6 +614,16 @@ def main() -> None:
         action="store_true",
         help="coleta apenas fundamentos contábeis de ações via CVM (DFP)",
     )
+    parser.add_argument(
+        "--cvm-historicos",
+        action="store_true",
+        help="coleta série histórica anual da CVM (DFP) para o backtest PIT",
+    )
+    parser.add_argument(
+        "--cvm-anos",
+        default=None,
+        help="anos separados por vírgulas para --cvm-historicos (ex.: 2019,2020)",
+    )
     args = parser.parse_args()
 
     if args.tickers:
@@ -615,7 +631,9 @@ def main() -> None:
     else:
         tickers = list(config.ler_universo().keys())
 
-    if args.cvm_acoes:
+    if args.cvm_historicos:
+        tipo = "cvm_historicos"
+    elif args.cvm_acoes:
         tipo = "cvm_acoes"
     elif args.opcoes:
         tipo = "opcoes"
@@ -632,7 +650,14 @@ def main() -> None:
         print("coleta já em andamento")
         return
     try:
-        if args.cvm_acoes:
+        if args.cvm_historicos:
+            anos = (
+                [int(a.strip()) for a in args.cvm_anos.split(",") if a.strip()] or None
+                if args.cvm_anos
+                else None
+            )
+            resumo = coletar_cvm_historicos(anos)
+        elif args.cvm_acoes:
             resumo = coletar_cvm_acoes()
         elif args.opcoes:
             resumo = coletar_opcoes()
@@ -647,7 +672,7 @@ def main() -> None:
     except Exception as exc:  # noqa: BLE001 - registra e propaga
         db.finalizar_coleta(id_coleta, "falha", {"erro": f"{type(exc).__name__}: {exc}"})
         raise
-    if args.cvm_acoes:
+    if args.cvm_acoes or args.cvm_historicos:
         status = "ok" if not resumo.get("erros") else "falha"
     else:
         status = "ok" if resumo.get("falhas", 0) == 0 else "parcial"

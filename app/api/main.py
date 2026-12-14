@@ -4101,7 +4101,7 @@ async def atualizar_form(request: Request, background: BackgroundTasks) -> Redir
             url=f"/fontes?{urlencode({'aviso': aviso})}", status_code=303
         )
     fonte = str(form.get("fonte") or "").strip()
-    if fonte in {"estimativas", "consenso", "opcoes", "cvm_acoes"}:
+    if fonte in {"estimativas", "consenso", "opcoes", "cvm_acoes", "cvm_historicos"}:
         background.add_task(_executar_coleta_fonte, id_coleta, fonte, lista)
         aviso = f"coleta de {fonte} iniciada (id {id_coleta})"
         return RedirectResponse(
@@ -4132,6 +4132,9 @@ def _executar_coleta_fonte(id_coleta: int, fonte: str, tickers: list[str]) -> No
             status = "ok" if not resumo.get("erros") else "falha"
         elif fonte == "cvm_acoes":
             resumo = coletor.coletar_cvm_acoes()
+            status = "ok" if not resumo.get("erros") else "falha"
+        elif fonte == "cvm_historicos":
+            resumo = coletor.coletar_cvm_historicos()
             status = "ok" if not resumo.get("erros") else "falha"
         else:
             resumo = coletor.coletar_consenso(tickers)

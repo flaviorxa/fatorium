@@ -35,6 +35,7 @@ def _montar_zip_dfp(
     bpp: list[dict[str, str]],
     dfc: list[dict[str, str]],
     composicao: list[dict[str, str]],
+    bpa: list[dict[str, str]] | None = None,
 ) -> Path:
     def _csv(cabecalho: str, linhas: list[str]) -> bytes:
         buf = io.StringIO()
@@ -81,6 +82,17 @@ def _montar_zip_dfp(
             f"dfp_cia_aberta_composicao_capital_{ano}.csv",
             _csv(_CABECALHO_COMP, linhas_comp),
         )
+        if bpa is not None:
+            linhas_bpa = [
+                f"{r['cnpj']};{r['dt_refer']};{r.get('versao', '1')};{r.get('denom', 'CIA TESTE')};"
+                f"00001;DF Consolidado - BPA;REAL;MIL;{r['ordem']};{r['dt_fim']};"
+                f"{r['conta']};{r.get('ds', 'Conta')};{r['valor']};S"
+                for r in bpa
+            ]
+            pacote.writestr(
+                f"dfp_cia_aberta_BPA_con_{ano}.csv",
+                _csv(_CABECALHO_BPP, linhas_bpa),
+            )
     return destino
 
 
@@ -1210,3 +1222,238 @@ def test_comparar_fundamentos():
         },
     )
     assert [item["campo"] for item in multi] == ["lucro_12m", "nro_acoes", "roe"]
+
+
+def _montar_zip_historico(
+    destino: Path,
+    ano: int,
+    cnpj_fmt: str,
+    lucro: str,
+    pl: str,
+) -> Path:
+    dt_refer = f"{ano}-12-31"
+    dt_receb = f"{ano + 1}-03-20"
+    dt_ini = f"{ano}-01-01"
+    return _montar_zip_dfp(
+        destino,
+        ano,
+        docs=[{"cnpj": cnpj_fmt, "dt_refer": dt_refer, "dt_receb": dt_receb}],
+        dre=[
+            {
+                "cnpj": cnpj_fmt,
+                "dt_refer": dt_refer,
+                "ordem": "ÚLTIMO",
+                "dt_ini": dt_ini,
+                "dt_fim": dt_refer,
+                "conta": "3.01",
+                "valor": "1000",
+            },
+            {
+                "cnpj": cnpj_fmt,
+                "dt_refer": dt_refer,
+                "ordem": "ÚLTIMO",
+                "dt_ini": dt_ini,
+                "dt_fim": dt_refer,
+                "conta": "3.05",
+                "valor": "300",
+            },
+            {
+                "cnpj": cnpj_fmt,
+                "dt_refer": dt_refer,
+                "ordem": "ÚLTIMO",
+                "dt_ini": dt_ini,
+                "dt_fim": dt_refer,
+                "conta": "3.11",
+                "valor": lucro,
+            },
+        ],
+        bpp=[
+            {
+                "cnpj": cnpj_fmt,
+                "dt_refer": dt_refer,
+                "ordem": "ÚLTIMO",
+                "dt_fim": dt_refer,
+                "conta": "2.03",
+                "ds": "Patrimônio Líquido Consolidado",
+                "valor": pl,
+            },
+            {
+                "cnpj": cnpj_fmt,
+                "dt_refer": dt_refer,
+                "ordem": "ÚLTIMO",
+                "dt_fim": dt_refer,
+                "conta": "2.01.04",
+                "valor": "50",
+            },
+            {
+                "cnpj": cnpj_fmt,
+                "dt_refer": dt_refer,
+                "ordem": "ÚLTIMO",
+                "dt_fim": dt_refer,
+                "conta": "2.02.01",
+                "valor": "100",
+            },
+        ],
+        dfc=[
+            {
+                "cnpj": cnpj_fmt,
+                "dt_refer": dt_refer,
+                "ordem": "ÚLTIMO",
+                "dt_ini": dt_ini,
+                "dt_fim": dt_refer,
+                "conta": "6.01",
+                "valor": "150",
+            }
+        ],
+        composicao=[
+            {
+                "cnpj": cnpj_fmt,
+                "dt_refer": dt_refer,
+                "total": "1000",
+                "tesouro": "0",
+            }
+        ],
+        bpa=[
+            {
+                "cnpj": cnpj_fmt,
+                "dt_refer": dt_refer,
+                "ordem": "ÚLTIMO",
+                "dt_fim": dt_refer,
+                "conta": "1.01.01",
+                "valor": "80",
+            }
+        ],
+    )
+
+
+def test_historico_dfp_snapshots_e_pit(tmp_path):
+    cnpj_fmt = "33.000.167/0001-01"
+    cnpj_dig = "33000167000101"
+    zip23 = _montar_zip_historico(tmp_path / "dfp_2023.zip", 2023, cnpj_fmt, "100", "400")
+    zip24 = _montar_zip_historico(tmp_path / "dfp_2024.zip", 2024, cnpj_fmt, "120", "500")
+    zip25 = _montar_zip_historico(tmp_path / "dfp_2025.zip", 2025, cnpj_fmt, "140", "700")
+    zips = [("DFP", 2023, zip23), ("DFP", 2024, zip24), ("DFP", 2025, zip25)]
+
+    resultado = cvm_dfp.historico_dfp(
+        [cnpj_fmt],
+        [2023, 2024, 2025],
+        hoje=date(2026, 12, 14),
+        zips=zips,
+        referencias_acoes={cnpj_dig: 1000},
+    )
+
+    snaps = resultado[cnpj_dig]
+    assert [s["dt_receb"] for s in snaps] == ["2024-03-20", "2025-03-20", "2026-03-20"]
+
+    ultimo = snaps[2]["campos"]
+    assert ultimo["lucro_12m"] == 140_000
+    assert ultimo["receita_12m"] == 1_000_000
+    assert ultimo["ebit_12m"] == 300_000
+    assert ultimo["patrimonio_liquido"] == 700_000
+    assert ultimo["divida_bruta"] == 150_000
+    assert ultimo["caixa"] == 80_000
+    assert ultimo["fluxo_caixa_operacional"] == 150_000
+    assert ultimo["nro_acoes"] == 1000
+    assert ultimo["lpa"] == pytest.approx(140.0)
+    assert ultimo["vpa_calculado"] == pytest.approx(700.0)
+    assert ultimo["roe"] == pytest.approx(20.0)
+    assert ultimo["margem_liquida"] == pytest.approx(14.0)
+    assert ultimo["margem_ebit"] == pytest.approx(30.0)
+    assert ultimo["roic"] == pytest.approx(300_000 / (700_000 + 150_000 - 80_000) * 100)
+    assert ultimo["cvm_data_ref"] == "2025-12-31"
+
+    assert "historico_roes" not in snaps[0]["campos"]
+    assert "historico_roes" not in snaps[1]["campos"]
+    assert json.loads(ultimo["historico_roes"]) == [25.0, 24.0, 20.0]
+
+    filtrado = cvm_dfp.historico_dfp(
+        [cnpj_fmt],
+        [2023, 2024, 2025],
+        hoje=date(2025, 12, 31),
+        zips=zips,
+        referencias_acoes={cnpj_dig: 1000},
+    )
+    assert [s["dt_receb"] for s in filtrado[cnpj_dig]] == ["2024-03-20", "2025-03-20"]
+
+
+def test_historico_dfp_normaliza_acoes_por_referencia(tmp_path):
+    cnpj_fmt = "33.000.167/0001-01"
+    cnpj_dig = "33000167000101"
+    zip25 = _montar_zip_historico(tmp_path / "dfp_2025.zip", 2025, cnpj_fmt, "140", "700")
+
+    resultado = cvm_dfp.historico_dfp(
+        [cnpj_fmt],
+        [2025],
+        hoje=date(2026, 12, 14),
+        zips=[("DFP", 2025, zip25)],
+        referencias_acoes={cnpj_dig: 1_000_000},
+    )
+
+    assert resultado[cnpj_dig][0]["campos"]["nro_acoes"] == 1_000_000
+
+
+def test_coletar_historico_grava(monkeypatch, tmp_path):
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "invest.db")
+    monkeypatch.setattr(cvm_dfp, "mapa_cnpj", lambda: {"PETR4": "33000167000101"})
+    monkeypatch.setattr(
+        db,
+        "fundamentos_mais_recentes",
+        lambda ticker: {"nro_acoes": {"valor": 1_000_000}},
+    )
+
+    capturado: dict[str, object] = {}
+
+    def _fake_historico(cnpjs, anos, hoje=None, zips=None, referencias_acoes=None):
+        capturado["referencias_acoes"] = referencias_acoes
+        return {
+            "33000167000101": [
+                {
+                    "dt_refer": "2025-12-31",
+                    "dt_receb": "2026-03-20",
+                    "campos": {
+                        "lucro_12m": 140_000.0,
+                        "patrimonio_liquido": 700_000.0,
+                        "roe": 20.0,
+                        "nro_acoes": 1_000_000,
+                        "historico_roes": "[25.0, 24.0, 20.0]",
+                        "cvm_data_ref": "2025-12-31",
+                    },
+                }
+            ]
+        }
+
+    monkeypatch.setattr(cvm_dfp, "historico_dfp", _fake_historico)
+
+    resumo = cvm_dfp.coletar_historico(
+        ["PETR4"],
+        hoje=date(2026, 12, 14),
+        anos=[2025],
+    )
+
+    assert resumo["total"] == 1
+    assert resumo["ok"] == 1
+    assert resumo["sem_dado"] == 0
+    assert resumo["snapshots"] == 1
+    assert resumo["gravados"] > 0
+    assert resumo["anos"] == [2025]
+    assert resumo["erros"] == []
+    assert capturado["referencias_acoes"] == {"33000167000101": 1_000_000}
+
+    linhas = db.consultar(
+        "SELECT dt_refer, dt_receb, campo, valor, fonte FROM fundamentos_historicos WHERE ticker = 'PETR4'"
+    )
+    por_campo = {linha["campo"]: linha for linha in linhas}
+    assert set(por_campo) == {
+        "lucro_12m",
+        "patrimonio_liquido",
+        "roe",
+        "nro_acoes",
+        "historico_roes",
+        "cvm_data_ref",
+    }
+    assert por_campo["lucro_12m"]["valor"] == 140_000.0
+    assert por_campo["historico_roes"]["valor"] == "[25.0, 24.0, 20.0]"
+    assert por_campo["cvm_data_ref"]["valor"] == "2025-12-31"
+    assert por_campo["lucro_12m"]["dt_refer"] == "2025-12-31"
+    assert por_campo["lucro_12m"]["dt_receb"] == "2026-03-20"
+    assert por_campo["lucro_12m"]["fonte"] == "cvm_dfp"

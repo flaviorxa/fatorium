@@ -32,6 +32,7 @@ JOB_IDS = (
     "etfs",
     "cvm_mensal",
     "cvm_acoes",
+    "cvm_historicos",
     "frescor",
     "backup",
     "limpeza",
@@ -54,6 +55,7 @@ TIPOS_COLETA_JOB = {
     "estimativas": "estimativas",
     "cvm_mensal": "cvm_mensal",
     "cvm_acoes": "cvm_acoes",
+    "cvm_historicos": "cvm_historicos",
     "opcoes": "opcoes",
 }
 
@@ -392,6 +394,29 @@ def _job_cvm_acoes() -> dict[str, Any]:
         db.finalizar_coleta(id_coleta, status, resumo)
 
 
+def _job_cvm_historicos() -> dict[str, Any]:
+    from scripts.coletar import coletar_cvm_historicos
+
+    id_coleta = db.abrir_coleta_ou_recusar("cvm_historicos")
+    if id_coleta is None:
+        logger.info("coleta já em andamento: cvm_historicos recusada")
+        return {"status": "recusado", "tipo": "cvm_historicos"}
+
+    _registrar("cvm_historicos", "em_andamento")
+    resumo: dict[str, Any] = {}
+    status = "falha"
+    try:
+        resumo = coletar_cvm_historicos()
+        status = "ok" if not resumo.get("erros") else "falha"
+        return {"status": status, "coleta": id_coleta, **resumo}
+    except Exception as exc:  # noqa: BLE001
+        resumo = {"erro": f"{type(exc).__name__}: {exc}"}
+        db.registrar_falha("cvm_dfp", None, "dfp_historico", resumo["erro"])
+        return {"status": "falha", "coleta": id_coleta, **resumo}
+    finally:
+        db.finalizar_coleta(id_coleta, status, resumo)
+
+
 def _job_frescor() -> dict[str, Any]:
     from app import alertas
 
@@ -428,6 +453,7 @@ JOBS: dict[str, Callable[[], Any]] = {
     "etfs": _job_etfs,
     "cvm_mensal": _job_cvm_mensal,
     "cvm_acoes": _job_cvm_acoes,
+    "cvm_historicos": _job_cvm_historicos,
     "frescor": _job_frescor,
     "backup": _job_backup,
     "limpeza": _job_limpeza,
@@ -523,6 +549,7 @@ def criar_scheduler() -> BackgroundScheduler:
             "etfs": CronTrigger(day_of_week="mon-fri", hour=7, minute=12, timezone=FUSO),
             "cvm_mensal": CronTrigger(day=5, hour=7, minute=0, timezone=FUSO),
             "cvm_acoes": CronTrigger(day_of_week="sat", hour=6, minute=30, timezone=FUSO),
+            "cvm_historicos": CronTrigger(day=1, hour=4, minute=15, timezone=FUSO),
             "frescor": CronTrigger(hour=8, minute=10, timezone=FUSO),
             "backup": CronTrigger(hour=3, minute=20, timezone=FUSO),
             "limpeza": CronTrigger(day_of_week="sun", hour=3, minute=40, timezone=FUSO),

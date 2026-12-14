@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import calendar
 import math
+import sqlite3
 import statistics
 from datetime import date, datetime, timedelta
 from typing import Any
@@ -162,6 +163,19 @@ def _carregar_cotacoes(conn: Any, fim: date) -> dict[str, pd.DataFrame]:
 
 
 def _carregar_fundamentos(conn: Any, fim: date) -> tuple[dict[str, dict[date, dict[str, Any]]], date | None]:
+    try:
+        linhas_hist = conn.execute(
+            """
+            SELECT ticker, dt_receb AS data_ref, campo, valor
+              FROM fundamentos_historicos
+             WHERE dt_receb <= ?
+             ORDER BY ticker, dt_receb, rowid
+            """,
+            (fim.isoformat(),),
+        ).fetchall()
+    except sqlite3.OperationalError:
+        linhas_hist = []
+
     linhas = conn.execute(
         """
         SELECT ticker, data_ref, campo, valor
@@ -173,7 +187,7 @@ def _carregar_fundamentos(conn: Any, fim: date) -> tuple[dict[str, dict[date, di
     ).fetchall()
 
     por_ticker: dict[str, dict[date, dict[str, Any]]] = {}
-    for linha in linhas:
+    for linha in (*linhas_hist, *linhas):
         try:
             referencia = date.fromisoformat(str(linha["data_ref"])[:10])
         except (TypeError, ValueError):
@@ -183,7 +197,18 @@ def _carregar_fundamentos(conn: Any, fim: date) -> tuple[dict[str, dict[date, di
             str(linha["campo"])
         ] = linha["valor"]
 
-    primeira = conn.execute("SELECT MIN(data_ref) FROM fundamentos").fetchone()[0]
+    try:
+        primeira = conn.execute(
+            """
+            SELECT MIN(ref) FROM (
+                SELECT data_ref AS ref FROM fundamentos
+                UNION ALL
+                SELECT dt_receb AS ref FROM fundamentos_historicos
+            )
+            """
+        ).fetchone()[0]
+    except sqlite3.OperationalError:
+        primeira = conn.execute("SELECT MIN(data_ref) FROM fundamentos").fetchone()[0]
     primeira_foto = None
     if primeira:
         try:
@@ -208,11 +233,23 @@ def _primeira_foto_completa(
     """
 
     marcadores = ", ".join("?" for _ in CAMPOS_FOTO_COMPLETA)
-    linhas = conn.execute(
-        f"SELECT ticker, data_ref, campo, valor FROM fundamentos "
-        f"WHERE campo IN ({marcadores})",
-        CAMPOS_FOTO_COMPLETA,
-    ).fetchall()
+    linhas = list(
+        conn.execute(
+            f"SELECT ticker, data_ref, campo, valor FROM fundamentos "
+            f"WHERE campo IN ({marcadores})",
+            CAMPOS_FOTO_COMPLETA,
+        ).fetchall()
+    )
+    try:
+        linhas.extend(
+            conn.execute(
+                f"SELECT ticker, dt_receb AS data_ref, campo, valor "
+                f"FROM fundamentos_historicos WHERE campo IN ({marcadores})",
+                CAMPOS_FOTO_COMPLETA,
+            ).fetchall()
+        )
+    except sqlite3.OperationalError:
+        pass
 
     primeira_cotacao: dict[str, date] = {}
     for linha in conn.execute(
@@ -242,17 +279,28 @@ def _primeira_foto_completa(
     # ``preco`` pode vir da própria foto (Fundamentus) ou da última cotação
     # disponível até a data de referência, que é como o motor deriva o EV.
     sem_preco = todos - {"preco"}
+    # Datas de recebimento da CVM variam por empresa; acumular campos por ticker
+    # evita exigir que ``minimo`` empresas tenham a mesma ``dt_receb``.
+    acumulado: dict[str, set[str]] = {}
+    concluidos: set[str] = set()
+    primeiras: list[date] = []
     for referencia in sorted(completos):
-        quantidade = 0
         for ticker, campos in completos[referencia].items():
-            if campos == todos:
-                quantidade += 1
-            elif campos == sem_preco:
-                inicio_cotacao = primeira_cotacao.get(ticker)
-                if inicio_cotacao is not None and inicio_cotacao <= referencia:
-                    quantidade += 1
-        if quantidade >= minimo:
-            return referencia
+            if ticker in concluidos:
+                continue
+            estado = acumulado.setdefault(ticker, set())
+            estado.update(campos)
+            inicio_cotacao = primeira_cotacao.get(ticker)
+            completo = estado >= todos or (
+                estado >= sem_preco
+                and inicio_cotacao is not None
+                and inicio_cotacao <= referencia
+            )
+            if completo:
+                concluidos.add(ticker)
+                primeiras.append(referencia)
+    if len(primeiras) >= minimo:
+        return sorted(primeiras)[minimo - 1]
     return None
 
 
@@ -294,11 +342,14 @@ def _snapshot(
     fundamentos: dict[str, dict[date, dict[str, Any]]], ticker: str, quando: date
 ) -> tuple[date, dict[str, Any]] | None:
     fotos = fundamentos.get(ticker) or {}
-    validas = [referencia for referencia in fotos if referencia <= quando]
+    validas = sorted(referencia for referencia in fotos if referencia <= quando)
     if not validas:
         return None
-    referencia = max(validas)
-    return referencia, dict(fotos[referencia])
+    # Carry-forward por campo para que foto parcial mais nova não apague campos anteriores.
+    campos: dict[str, Any] = {}
+    for referencia in validas:
+        campos.update(fotos[referencia])
+    return validas[-1], campos
 
 
 def _regularidade_asof(proventos: list[tuple[date, float]], quando: date) -> float | None:
@@ -985,6 +1036,13 @@ def simular(
         proventos = _carregar_proventos(conn, fim)
         primeira_cotacao = _primeira_cotacao(cotacoes, benchmark_ticker)
         primeira_foto_completa = _primeira_foto_completa(conn)
+        try:
+            tem_historico = (
+                conn.execute("SELECT 1 FROM fundamentos_historicos LIMIT 1").fetchone()
+                is not None
+            )
+        except sqlite3.OperationalError:
+            tem_historico = False
 
     limitacoes.append(
         "ativos deslistados só entram se ainda estiverem no banco: não há "
@@ -1023,11 +1081,17 @@ def simular(
                 "este trecho não é simulado"
             )
             inicio_efetivo = primeira_foto
-        limitacoes.append(
-            "fundamentos são a foto da coleta (data_ref = dia da coleta), não "
-            "demonstrações históricas ponto-no-tempo; o passado anterior à "
-            "primeira foto não pode ser reconstruído."
-        )
+        if tem_historico:
+            limitacoes.append(
+                "fundamentos anteriores à coleta atual vêm da DFP anual da CVM "
+                "por dt_receb (sem ITR histórico): indicadores são anuais."
+            )
+        else:
+            limitacoes.append(
+                "fundamentos são a foto da coleta (data_ref = dia da coleta), não "
+                "demonstrações históricas ponto-no-tempo; o passado anterior à "
+                "primeira foto não pode ser reconstruído."
+            )
 
     if primeira_cotacao and inicio_efetivo < primeira_cotacao:
         limitacoes.append(

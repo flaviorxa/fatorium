@@ -26,6 +26,10 @@ VALIDADE_S = 7 * 24 * 3600
 MAX_DEFASAGEM_DIAS = 210
 CAMPOS_DRE_LUCRO = ("3.11", "3.11.01", "3.09")
 CAMPOS_BPP_PL = ("2.03", "2.07", "2.08")
+CAMPOS_DRE_RECEITA = ("3.01",)
+CAMPOS_DRE_EBIT = ("3.05",)
+CAMPOS_BPA_CAIXA = ("1.01.01",)
+CAMPOS_BPP_DIVIDA = ("2.01.04", "2.02.01")
 
 _USER_AGENT = "FATORIUM/1.0 (+github.com/flaviorxa/fatorium)"
 
@@ -701,6 +705,273 @@ def campos_por_cnpj(
     return resultado
 
 
+def historico_dfp(
+    cnpjs: Iterable[str],
+    anos: Iterable[int],
+    hoje: date | None = None,
+    zips: list[tuple[str, int, Path]] | None = None,
+    referencias_acoes: dict[str, Any] | None = None,
+) -> dict[str, list[dict[str, Any]]]:
+    """Extrai série histórica anual PIT de DFP por CNPJ, ordenada por ``dt_receb``."""
+
+    cnpjs_dig = {_cnpj_digitos(c) for c in cnpjs if _cnpj_digitos(c)}
+    if not cnpjs_dig:
+        return {}
+    cnpjs_fmt = {_cnpj_formatado(c) for c in cnpjs_dig}
+    anos_norm = sorted({int(a) for a in anos})
+    hoje = hoje or date.today()
+
+    refs_norm: dict[str, Any] = {}
+    if referencias_acoes:
+        for chave_ref, valor_ref in referencias_acoes.items():
+            dig = _cnpj_digitos(chave_ref)
+            if dig and valor_ref is not None:
+                refs_norm[dig] = valor_ref
+
+    if zips is None:
+        zips = []
+        for ano in anos_norm:
+            try:
+                zips.append(("DFP", ano, arquivo("DFP", ano)))
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("falha ao baixar DFP %s: %s", ano, exc)
+
+    codigos_dre = tuple(
+        dict.fromkeys(CAMPOS_DRE_RECEITA + CAMPOS_DRE_EBIT + CAMPOS_DRE_LUCRO)
+    )
+    codigos_bpp = tuple(dict.fromkeys(CAMPOS_BPP_PL + CAMPOS_BPP_DIVIDA))
+
+    docs_por_chave: dict[tuple[str, str], tuple[dict[str, Any], int]] = {}
+    zips_dados: list[dict[str, Any]] = []
+
+    for _, ano, caminho in zips:
+        dre: dict[tuple[str, ...], dict[str, Any]] = {}
+        bpp: dict[tuple[str, ...], dict[str, Any]] = {}
+        bpa: dict[tuple[str, ...], dict[str, Any]] = {}
+        dfc: dict[tuple[str, ...], dict[str, Any]] = {}
+        composicao: dict[tuple[str, ...], dict[str, Any]] = {}
+
+        with zipfile.ZipFile(caminho) as pacote:
+            docs = ler_documentos(pacote, "DFP", ano, cnpjs_fmt)
+            for sufixo in ("con", "ind"):
+                _mesclar_prioritario(
+                    dre,
+                    _ler_contas(
+                        pacote,
+                        f"dfp_cia_aberta_DRE_{sufixo}_{ano}.csv",
+                        cnpjs_fmt,
+                        codigos_dre,
+                    ),
+                )
+                _mesclar_prioritario(
+                    bpp,
+                    _ler_contas(
+                        pacote,
+                        f"dfp_cia_aberta_BPP_{sufixo}_{ano}.csv",
+                        cnpjs_fmt,
+                        codigos_bpp,
+                    ),
+                )
+                _mesclar_prioritario(
+                    bpa,
+                    _ler_contas(
+                        pacote,
+                        f"dfp_cia_aberta_BPA_{sufixo}_{ano}.csv",
+                        cnpjs_fmt,
+                        CAMPOS_BPA_CAIXA,
+                    ),
+                )
+                _mesclar_prioritario(
+                    dfc,
+                    _ler_contas(
+                        pacote,
+                        f"dfp_cia_aberta_DFC_MI_{sufixo}_{ano}.csv",
+                        cnpjs_fmt,
+                        ("6.01",),
+                    ),
+                )
+            _mesclar_prioritario(
+                composicao,
+                _ler_contas(
+                    pacote,
+                    f"dfp_cia_aberta_composicao_capital_{ano}.csv",
+                    cnpjs_fmt,
+                ),
+            )
+
+        zip_idx = len(zips_dados)
+        zips_dados.append(
+            {
+                "dre": _indexar_por_doc(dre),
+                "bpp": _indexar_por_doc(bpp),
+                "bpa": _indexar_por_doc(bpa),
+                "dfc": _indexar_por_doc(dfc),
+                "composicao": composicao,
+            }
+        )
+
+        for doc in docs:
+            dt_refer_d = _parse_data(doc["dt_refer"])
+            dt_receb_d = _parse_data(doc["dt_receb"])
+            if dt_refer_d is None or dt_receb_d is None or dt_receb_d > hoje:
+                continue
+            dt_refer = dt_refer_d.isoformat()
+            dt_receb = dt_receb_d.isoformat()
+            chave_doc = (doc["cnpj"], dt_refer)
+            atual = docs_por_chave.get(chave_doc)
+            if atual is None or (dt_receb, _inteiro(doc["versao"])) > (
+                atual[0]["dt_receb"],
+                _inteiro(atual[0]["versao"]),
+            ):
+                doc_norm = dict(doc)
+                doc_norm["dt_refer"] = dt_refer
+                doc_norm["dt_receb"] = dt_receb
+                docs_por_chave[chave_doc] = (doc_norm, zip_idx)
+
+    docs_por_cnpj: dict[str, list[tuple[dict[str, Any], int]]] = {}
+    for (cnpj, _), (doc, zip_idx) in docs_por_chave.items():
+        docs_por_cnpj.setdefault(cnpj, []).append((doc, zip_idx))
+
+    resultado: dict[str, list[dict[str, Any]]] = {}
+    for cnpj in cnpjs_dig:
+        lista_docs = docs_por_cnpj.get(cnpj, [])
+        if not lista_docs:
+            continue
+
+        docs_asc = sorted(
+            lista_docs,
+            key=lambda item: (item[0]["dt_receb"], item[0]["dt_refer"]),
+        )
+        snapshots: list[dict[str, Any]] = []
+        roes_acumulados: list[float] = []
+
+        for doc, zip_idx in docs_asc:
+            dt_refer = doc["dt_refer"]
+            dt_receb = doc["dt_receb"]
+            chave = (cnpj, dt_refer)
+            por_ordem_dre = zips_dados[zip_idx]["dre"].get(chave, {})
+            por_ordem_bpp = zips_dados[zip_idx]["bpp"].get(chave, {})
+            por_ordem_bpa = zips_dados[zip_idx]["bpa"].get(chave, {})
+            por_ordem_dfc = zips_dados[zip_idx]["dfc"].get(chave, {})
+
+            ordem_dre = _ordem_por_nomes(por_ordem_dre, ("ÚLTIMO", "ULTIMO"))
+            ordem_bpp = _ordem_por_nomes(por_ordem_bpp, ("ÚLTIMO", "ULTIMO"))
+            if ordem_dre is None and ordem_bpp is None:
+                continue
+            ordem_bpa = _ordem_por_nomes(por_ordem_bpa, ("ÚLTIMO", "ULTIMO"))
+            ordem_dfc = _ordem_por_nomes(por_ordem_dfc, ("ÚLTIMO", "ULTIMO"))
+
+            contas_dre = por_ordem_dre[ordem_dre] if ordem_dre is not None else {}
+            contas_bpp = por_ordem_bpp[ordem_bpp] if ordem_bpp is not None else {}
+            contas_bpa = por_ordem_bpa[ordem_bpa] if ordem_bpa is not None else {}
+            contas_dfc = por_ordem_dfc[ordem_dfc] if ordem_dfc is not None else {}
+
+            info_receita = _escolher_conta(contas_dre, CAMPOS_DRE_RECEITA)
+            receita = float(info_receita["valor"]) if info_receita is not None else None
+
+            info_ebit = _escolher_conta(contas_dre, CAMPOS_DRE_EBIT)
+            ebit = float(info_ebit["valor"]) if info_ebit is not None else None
+
+            info_lucro = _escolher_conta(
+                contas_dre, CAMPOS_DRE_LUCRO, ignorar_zero=True
+            )
+            lucro = float(info_lucro["valor"]) if info_lucro is not None else None
+
+            patrimonio = _patrimonio_do_bpp(contas_bpp)
+
+            if lucro is None and patrimonio is None:
+                continue
+
+            partes_divida = [
+                float(contas_bpp[cod]["valor"])
+                for cod in CAMPOS_BPP_DIVIDA
+                if cod in contas_bpp
+            ]
+            soma_divida = sum(partes_divida)
+            divida_bruta = (
+                soma_divida if (partes_divida and soma_divida != 0.0) else None
+            )
+
+            info_caixa = _escolher_conta(contas_bpa, CAMPOS_BPA_CAIXA)
+            caixa = float(info_caixa["valor"]) if info_caixa is not None else None
+
+            info_fluxo = _escolher_conta(contas_dfc, ("6.01",))
+            fluxo = float(info_fluxo["valor"]) if info_fluxo is not None else None
+
+            nro_acoes: int | None = None
+            comp = zips_dados[zip_idx]["composicao"].get(chave)
+            if comp is not None:
+                bruto = comp["total"] - comp["tesouro"]
+                if bruto > 0:
+                    ref_acoes = refs_norm.get(cnpj)
+                    if ref_acoes is not None:
+                        nro_acoes = ajustar_escala_acoes(bruto, ref_acoes)
+                    else:
+                        nro_acoes = int(bruto)
+
+            campos: dict[str, Any] = {}
+            for nome_campo, valor_campo in (
+                ("receita_12m", receita),
+                ("ebit_12m", ebit),
+                ("lucro_12m", lucro),
+                ("patrimonio_liquido", patrimonio),
+                ("divida_bruta", divida_bruta),
+                ("caixa", caixa),
+                ("fluxo_caixa_operacional", fluxo),
+                ("nro_acoes", nro_acoes),
+            ):
+                if valor_campo is not None:
+                    campos[nome_campo] = valor_campo
+
+            if lucro is not None and nro_acoes is not None and nro_acoes > 0:
+                campos["lpa"] = lucro / nro_acoes
+            if patrimonio is not None and nro_acoes is not None and nro_acoes > 0:
+                campos["vpa_calculado"] = patrimonio / nro_acoes
+
+            roe: float | None = None
+            if lucro is not None and patrimonio is not None and patrimonio > 0:
+                roe = lucro / patrimonio * 100.0
+                campos["roe"] = roe
+
+            if lucro is not None and receita is not None and receita > 0:
+                campos["margem_liquida"] = lucro / receita * 100.0
+            if ebit is not None and receita is not None and receita > 0:
+                campos["margem_ebit"] = ebit / receita * 100.0
+
+            # ponytail: ROIC simplificado (EBIT/(PL+dívida-caixa), sem ajuste fiscal)
+            if (
+                ebit is not None
+                and patrimonio is not None
+                and divida_bruta is not None
+                and caixa is not None
+            ):
+                capital_investido = patrimonio + divida_bruta - caixa
+                if capital_investido > 0:
+                    campos["roic"] = ebit / capital_investido * 100.0
+
+            campos["cvm_data_ref"] = dt_refer
+
+            if roe is not None:
+                roes_acumulados.append(roe)
+            if len(roes_acumulados) >= 3:
+                campos["historico_roes"] = json.dumps(
+                    [round(v, 2) for v in roes_acumulados[-5:]]
+                )
+
+            snapshots.append(
+                {
+                    "dt_refer": dt_refer,
+                    "dt_receb": dt_receb,
+                    "campos": campos,
+                }
+            )
+
+        if snapshots:
+            resultado[cnpj] = snapshots
+
+    return resultado
+
+
 def _num_valido(valor: Any) -> float | None:
     if isinstance(valor, bool):
         return None
@@ -861,5 +1132,120 @@ def coletar(
         "ok": ok,
         "sem_dado": sem_dado,
         "gravados": gravados,
+        "erros": [],
+    }
+
+
+def coletar_historico(
+    tickers: list[str] | None = None,
+    hoje: date | None = None,
+    anos: list[int] | None = None,
+) -> dict[str, Any]:
+    """Coleta a série histórica PIT de DFP da CVM e grava em ``fundamentos_historicos``."""
+
+    iniciado = datetime.now().isoformat(timespec="seconds")
+    hoje = hoje or date.today()
+    anos_lista = list(anos) if anos else list(range(hoje.year - 7, hoje.year))
+    mapa = mapa_cnpj()
+
+    if tickers is None:
+        universo = config.ler_universo()
+        lista = [
+            ticker
+            for ticker, classe in universo.items()
+            if classe in {"acao_b3", "bdr"} and ticker in mapa
+        ]
+    else:
+        vistos: set[str] = set()
+        lista = []
+        for item in tickers:
+            t = str(item or "").strip().upper()
+            if t and t in mapa and t not in vistos:
+                vistos.add(t)
+                lista.append(t)
+
+    alvos = {ticker: mapa[ticker] for ticker in lista}
+    if not alvos:
+        return {
+            "iniciado_em": iniciado,
+            "terminado_em": datetime.now().isoformat(timespec="seconds"),
+            "total": 0,
+            "ok": 0,
+            "sem_dado": 0,
+            "snapshots": 0,
+            "gravados": 0,
+            "anos": anos_lista,
+            "erros": [],
+        }
+
+    referencias_acoes: dict[str, Any] = {}
+    for ticker, cnpj in alvos.items():
+        if cnpj in referencias_acoes:
+            continue
+        try:
+            existentes = db.fundamentos_mais_recentes(ticker) or {}
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "falha ao ler fundamentos recentes para %s: %s",
+                ticker,
+                exc,
+            )
+            continue
+        item_ref = existentes.get("nro_acoes")
+        valor_ref = item_ref.get("valor") if isinstance(item_ref, dict) else None
+        if valor_ref is not None:
+            referencias_acoes[cnpj] = valor_ref
+
+    try:
+        por_cnpj = historico_dfp(
+            set(alvos.values()),
+            anos_lista,
+            hoje=hoje,
+            referencias_acoes=referencias_acoes,
+        )
+    except Exception as exc:  # noqa: BLE001
+        mensagem = f"{type(exc).__name__}: {exc}"
+        db.registrar_falha("cvm_dfp", None, "dfp_historico", mensagem)
+        return {
+            "iniciado_em": iniciado,
+            "terminado_em": datetime.now().isoformat(timespec="seconds"),
+            "total": len(alvos),
+            "ok": 0,
+            "sem_dado": len(alvos),
+            "snapshots": 0,
+            "gravados": 0,
+            "anos": anos_lista,
+            "erros": [mensagem],
+        }
+
+    ok = 0
+    sem_dado = 0
+    snapshots = 0
+    gravados = 0
+    for ticker, cnpj in alvos.items():
+        lista_snaps = por_cnpj.get(cnpj)
+        if not lista_snaps:
+            sem_dado += 1
+            continue
+        for snap in lista_snaps:
+            gravados += db.gravar_fundos_historicos(
+                ticker,
+                snap["dt_refer"],
+                snap["dt_receb"],
+                snap["campos"],
+                "cvm_dfp",
+            )
+            snapshots += 1
+        ok += 1
+
+    return {
+        "iniciado_em": iniciado,
+        "terminado_em": datetime.now().isoformat(timespec="seconds"),
+        "total": len(alvos),
+        "ok": ok,
+        "sem_dado": sem_dado,
+        "snapshots": snapshots,
+        "gravados": gravados,
+        "anos": anos_lista,
         "erros": [],
     }

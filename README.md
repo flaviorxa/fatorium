@@ -21,6 +21,9 @@ sem serviço pago.
   ou ROE.
 - **Indicadores**: P/L, P/VP, DY, EV/EBITDA, margens, dívida, Bazin, Graham, retorno total 12m,
   regularidade de proventos 24m, técnicos (médias, RSI, bandas) e Trend Template.
+- **Backtest PIT**: a série anual de DFP da CVM (7 anos, por data de recebimento) alimenta
+  receita, EBIT, lucro, patrimônio, dívida, caixa, fluxo e número de ações, permitindo simular
+  estratégias com demonstrações que já existiam na data da decisão.
 - **Rankings** por estratégia (dividendos, valor, qualidade, FIIs, LTM), screening com filtros,
   comparação lado a lado, backtest sem look-ahead e alertas de mudança de ranking.
 - **Consolidado em 3 modos**: Clássico, Equilibrado (percentis com cobertura relativa ao setor,

@@ -68,6 +68,19 @@ CREATE TABLE IF NOT EXISTS configuracoes (
     atualizado_em TEXT
 );
 
+CREATE TABLE IF NOT EXISTS fundamentos_historicos (
+    ticker TEXT NOT NULL,
+    dt_refer TEXT NOT NULL,
+    dt_receb TEXT NOT NULL,
+    campo TEXT NOT NULL,
+    valor,
+    fonte TEXT,
+    coletado_em TEXT,
+    PRIMARY KEY (ticker, dt_refer, campo)
+);
+CREATE INDEX IF NOT EXISTS ix_fund_hist_ticker_receb
+    ON fundamentos_historicos (ticker, dt_receb);
+
 CREATE TABLE IF NOT EXISTS rankings (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     estrategia TEXT NOT NULL,

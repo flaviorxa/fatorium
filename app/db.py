@@ -341,6 +341,50 @@ def gravar_fundos(
     return len(linhas)
 
 
+def gravar_fundos_historicos(
+    ticker: str,
+    dt_refer: str,
+    dt_receb: str,
+    campos: dict[str, Any],
+    fonte: str = "cvm_dfp",
+) -> int:
+    """Grava uma foto histórica PIT (documento com data de referência e de recebimento)."""
+
+    ticker_norm = str(ticker or "").strip().upper()
+    referencia = data_iso(dt_refer)
+    recebimento = data_iso(dt_receb)
+    if not ticker_norm or referencia is None or recebimento is None or not campos:
+        return 0
+
+    agora = _agora()
+    linhas: list[tuple[Any, ...]] = []
+    for campo, valor in campos.items():
+        gravavel = _valor_fundamento(valor)
+        if gravavel is None:
+            continue
+        linhas.append(
+            (ticker_norm, referencia, recebimento, str(campo), gravavel, fonte, agora)
+        )
+
+    if not linhas:
+        return 0
+
+    with conectar() as conn:
+        conn.execute(
+            "DELETE FROM fundamentos_historicos WHERE ticker = ? AND dt_refer = ?",
+            (ticker_norm, referencia),
+        )
+        conn.executemany(
+            """
+            INSERT INTO fundamentos_historicos
+                (ticker, dt_refer, dt_receb, campo, valor, fonte, coletado_em)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            linhas,
+        )
+    return len(linhas)
+
+
 PRIORIDADE_FONTES = {"fundamentus": 4, "cvm": 3, "yahoo": 2, "msn": 1}
 
 

@@ -740,3 +740,97 @@ def test_simular_equilibrado_integra_motor(banco):
     assert resultado["rebalanceamentos"] >= 1
     assert any(carteira["tickers"] for carteira in resultado["carteiras"])
 
+
+def test_ativo_as_of_usa_foto_historica_por_dt_receb(banco):
+    datas, precos = _crescente("2024-01-02", 700, 30.0, 40.0)
+    _inserir_ativo("PETR4", datas, precos)
+
+    db.gravar_fundos_historicos(
+        "PETR4",
+        dt_refer="2024-12-31",
+        dt_receb="2025-03-20",
+        campos={
+            "lucro_12m": 100.0,
+            "patrimonio_liquido": 1000.0,
+            "nro_acoes": 100.0,
+            "receita_12m": 1000.0,
+            "ebit_12m": 200.0,
+            "divida_bruta": 100.0,
+            "caixa": 50.0,
+            "lpa": 1.0,
+            "vpa_calculado": 10.0,
+            "roe": 10.0,
+            "roic": 20.0,
+            "margem_liquida": 10.0,
+        },
+    )
+    db.gravar_fundos_historicos(
+        "PETR4",
+        dt_refer="2025-12-31",
+        dt_receb="2026-03-20",
+        campos={
+            "lucro_12m": 200.0,
+            "patrimonio_liquido": 2000.0,
+            "nro_acoes": 100.0,
+            "lpa": 2.0,
+            "vpa_calculado": 20.0,
+            "roe": 10.0,
+        },
+    )
+
+    base = backtest.ativo_as_of("PETR4", date(2025, 6, 30))
+    assert base is not None
+    assert base["lucro_12m"] == 100.0
+    assert base["roe"] == 10.0
+    assert base["data_ref"] == "2025-03-20"
+
+    base_futuro = backtest.ativo_as_of("PETR4", date(2026, 6, 30))
+    assert base_futuro is not None
+    assert base_futuro["lucro_12m"] == 200.0
+    assert base_futuro["data_ref"] == "2026-03-20"
+
+    assert backtest.ativo_as_of("PETR4", date(2025, 1, 31), exigir_foto=True) is None
+
+    db.gravar_fundos("PETR4", "2025-04-01", {"fluxo_caixa_operacional": 123.0})
+    base_parcial = backtest.ativo_as_of("PETR4", date(2025, 6, 30))
+    assert base_parcial is not None
+    assert base_parcial["lucro_12m"] == 100.0
+    assert base_parcial["fluxo_caixa_operacional"] == 123.0
+
+
+def test_carregar_fundamentos_inclui_historico(banco):
+    db.gravar_fundos_historicos(
+        "PETR4",
+        dt_refer="2024-12-31",
+        dt_receb="2025-03-20",
+        campos={"lucro_12m": 100.0},
+    )
+
+    with db.conectar() as conn:
+        por_ticker, primeira = backtest._carregar_fundamentos(conn, date(2025, 6, 30))
+
+    assert date(2025, 3, 20) in por_ticker["PETR4"]
+    assert por_ticker["PETR4"][date(2025, 3, 20)]["lucro_12m"] == 100.0
+    assert primeira == date(2025, 3, 20)
+
+
+def test_primeira_foto_completa_considera_historico(banco):
+    datas, precos = _crescente("2025-01-02", 80, 30.0, 35.0)
+    _inserir_ativo("PETR4", datas, precos)
+    db.gravar_fundos_historicos(
+        "PETR4",
+        dt_refer="2024-12-31",
+        dt_receb="2025-03-20",
+        campos={
+            "ebit_12m": 200.0,
+            "preco": 32.0,
+            "nro_acoes": 100.0,
+            "divida_bruta": 100.0,
+            "caixa": 50.0,
+            "patrimonio_liquido": 1000.0,
+        },
+    )
+
+    with db.conectar() as conn:
+        assert backtest._primeira_foto_completa(conn, minimo=1) == date(2025, 3, 20)
+

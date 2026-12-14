@@ -28,6 +28,7 @@ def test_jobs_registrados_com_os_gatilhos_esperados(monkeypatch, tmp_path):
         "etfs": ("mon-fri", "7", "12", "*"),
         "cvm_mensal": ("*", "7", "0", "5"),
         "cvm_acoes": ("sat", "6", "30", "*"),
+        "cvm_historicos": ("*", "4", "15", "1"),
         "frescor": ("*", "8", "10", "*"),
         "backup": ("*", "3", "20", "*"),
     }
@@ -81,6 +82,7 @@ def test_frequencia_desligada_remove_so_a_cadeia(monkeypatch, tmp_path):
     assert jobs == {
         "cvm_mensal",
         "cvm_acoes",
+        "cvm_historicos",
         "frescor",
         "backup",
         "opcoes",
