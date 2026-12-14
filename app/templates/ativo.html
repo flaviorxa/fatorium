@@ -27,9 +27,9 @@
 {% if aba == "resumo" %}
   <section aria-labelledby="resumo-preco">
     <h2 id="resumo-preco">Último fechamento</h2>
-    {% set dy_informado = indicadores.get("dy") %}
-    {% set dy_valor = dy_informado if dy_informado is not none else indicadores.get("dy_12m_calculado") %}
-    {% set dy_origem = "informado pela fonte" if dy_informado is not none else "proventos de 12 meses / fechamento" %}
+    {% set dy_valor = indicadores.get("dy") %}
+    {% set dy_calculado = indicadores.get("dy_12m_calculado") %}
+    {% set dy_origem = "proventos de 12 meses / fechamento" if dy_calculado is not none else "informado pela fonte" %}
     <div class="cartoes">
       <div class="cartao">
         <span class="cartao-rotulo">Fechamento</span>

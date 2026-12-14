@@ -86,6 +86,32 @@ def test_indicadores_cobre_todas_as_funcoes_publicas():
         assert callable(getattr(ind, nome))
 
 
+def test_dy_usa_proventos_de_12_meses_quando_existem():
+    campos = {"preco": 58.0, "dy": 9.6}
+    pacote = ind.avaliar_fundamentalista(campos, proventos_12m=2.03)
+
+    assert pacote["dy"] == pytest.approx(3.5)
+    assert pacote["dy_fonte"] == pytest.approx(9.6)
+
+    sem_provento = ind.avaliar_fundamentalista(campos, proventos_12m=None)
+    assert sem_provento["dy"] == pytest.approx(9.6)
+
+
+def test_valor_e_vpa_de_unit_usam_pvp_em_vez_de_preco_vezes_acoes():
+    campos = {
+        "preco": 38.6,
+        "nro_acoes": 1_033_500_000.0,
+        "patrimonio_liquido": 8_224_860_000.0,
+        "pvp": 1.62,
+        "divida_bruta": 100.0,
+        "caixa": 50.0,
+    }
+    pacote = ind.avaliar_fundamentalista(campos, ticker="TAEE11", classe="acao_b3")
+
+    assert pacote["valor_firma"] == pytest.approx(8_224_860_000.0 * 1.62 + 50.0)
+    assert pacote["vpa"] == pytest.approx(38.6 / 1.62)
+
+
 def test_derivados_ebitda_payout_e_crescimento_receita():
     campos = {
         "preco": 10.0,

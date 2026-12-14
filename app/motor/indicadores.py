@@ -521,6 +521,22 @@ def avaliar_fundamentalista(
         pvp_origem = "calculado"
 
     valor = valor_firma(preco_mercado, nro_acoes, divida_bruta, caixa)
+    # Em units (código 11 de açao/BDR, ex.: TAEE11) ``preco`` é da unit e
+    # ``nro_acoes`` é o total de ações; P/VP x patrimônio evita o EV 3x errado.
+    eh_unit = str(ticker or "").upper().endswith("11") and classe in {
+        "acao_b3",
+        "bdr",
+    }
+    if (
+        eh_unit
+        and patrimonio is not None
+        and patrimonio > 0
+        and pvp_valor is not None
+        and pvp_valor > 0
+        and divida_bruta is not None
+        and caixa is not None
+    ):
+        valor = patrimonio * pvp_valor + divida_bruta - caixa
     ev_ebitda_fonte = obter("ev_ebitda")
     ebitda = obter("ebitda")
     ebitda_derivado = False
@@ -550,13 +566,20 @@ def avaliar_fundamentalista(
         calculado_payout = proventos_12m / lpa * 100
 
     dy_12m_calculado = dividend_yield(proventos_12m, preco_mercado)
+    dy_fonte = obter("dy")
+    dy_valor = dy_12m_calculado if dy_12m_calculado is not None else dy_fonte
     upside_alvo, alvo_duvidoso = avaliar_alvo(obter("alvo_medio"), preco_mercado)
+    vpa_exibicao = vpa
+    if eh_unit and preco_mercado is not None and pvp_valor is not None and pvp_valor > 0:
+        # Evita VPA calculado com nro_acoes total em units (preço da unit).
+        vpa_exibicao = preco_mercado / pvp_valor
 
     return {
         "pl": obter("pl") if obter("pl") is not None else calculado_pl,
         "pvp": pvp_valor,
         "pvp_origem": pvp_origem,
-        "dy": obter("dy"),
+        "dy": dy_valor,
+        "dy_fonte": dy_fonte,
         "roe": obter("roe") if obter("roe") is not None else calculado_roe,
         "roic": obter("roic"),
         "ev_ebitda": ev_ebitda_fonte,
@@ -576,7 +599,9 @@ def avaliar_fundamentalista(
         "lpa": lpa,
         # FII não tem vpa_calculado (Fundamentus não entrega o conjunto de
         # contas); o valor patrimonial da cota vem da CVM.
-        "vpa": vpa if vpa is not None else (vpa_cvm if classe == "fii" else None),
+        "vpa": vpa_exibicao if vpa_exibicao is not None else (
+            vpa_cvm if classe == "fii" else None
+        ),
         "payout": calculado_payout,
         "dy_12m_calculado": dy_12m_calculado,
         "cagr": cagr(obter("valor_inicial"), obter("valor_final"), obter("anos")),
