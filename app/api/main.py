@@ -37,6 +37,7 @@ from fastapi.templating import Jinja2Templates
 from app import agenda, alertas, config, db, manutencao, posicoes, universo
 from app.fontes import b3_indices, cotahist_b3, cvm, etfs_b3, msn
 from app.motor import (
+    auditoria_dados,
     backtest,
     consolidado,
     estrategias,
@@ -3937,12 +3938,18 @@ def pagina_fontes(request: Request) -> HTMLResponse:
         ),
         None,
     )
+    try:
+        qualidade_dados = auditoria_dados.auditar()
+    except Exception:  # noqa: BLE001 - auditoria nunca derruba a tela
+        logger.exception("falha na auditoria de dados")
+        qualidade_dados = None
     return templates.TemplateResponse(
         request=request,
         name="fontes.html",
         context=_contexto(
             request,
             fontes=consultas.resumo_fontes(),
+            qualidade_dados=qualidade_dados,
             mapeamento=consultas.mapeamento_fii(),
             coleta=coleta,
             resumo_coleta=resumo_coleta,

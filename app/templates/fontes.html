@@ -41,6 +41,50 @@
   <p class="ajuda">A versão JSON deste status está em <a href="/api/fontes">/api/fontes</a>.</p>
 </section>
 
+{% if qualidade_dados %}
+<section aria-labelledby="qualidade-dados">
+  <h2 id="qualidade-dados">Qualidade dos dados</h2>
+  <p class="ajuda">
+    Conferência automática de {{ qualidade_dados.total_ativos }} ativos em
+    {{ formato.data_br(qualidade_dados.hoje) }}:
+    <strong>{{ qualidade_dados.total_excecoes }} exceção(ões)</strong>.
+    O painel usa o DY calculado dos proventos de 12 meses; a fonte original fica
+    como referência e é o que aparece nas divergências de janela.
+  </p>
+  {% if qualidade_dados.resumo %}
+    <p class="ajuda">
+      {% for item in qualidade_dados.resumo %}
+        <strong>{{ item.rotulo }}:</strong> {{ item.quantidade }}{% if not loop.last %} · {% endif %}
+      {% endfor %}
+    </p>
+  {% endif %}
+  {% if qualidade_dados.excecoes %}
+    <div class="tabela-rolagem">
+      <table>
+        <thead>
+          <tr>
+            <th scope="col">Ticker</th>
+            <th scope="col">Tipo</th>
+            <th scope="col">Detalhe</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for item in qualidade_dados.excecoes %}
+            <tr>
+              <td><a href="/ativos/{{ item.ticker }}">{{ item.ticker }}</a></td>
+              <td>{{ item.tipo }}</td>
+              <td>{{ item.detalhe }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <p>Nenhuma divergência acima dos limites.</p>
+  {% endif %}
+</section>
+{% endif %}
+
 <section aria-labelledby="mapeamento-fii">
   <h2 id="mapeamento-fii">Mapeamento de FIIs</h2>
   <p>{{ mapeamento.texto }}</p>

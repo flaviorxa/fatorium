@@ -697,6 +697,7 @@ def test_pagina_fontes_mostra_mapeamento_de_fii(cliente, monkeypatch, tmp_path):
 
     assert resposta.status_code == 200
     assert "Mapeamento de FIIs" in resposta.text
+    assert "Qualidade dos dados" in resposta.text
     assert "todos os FIIs do universo têm CNPJ mapeado" in resposta.text
     assert "Capturar CNPJs (ClubeFII)" in resposta.text
 
