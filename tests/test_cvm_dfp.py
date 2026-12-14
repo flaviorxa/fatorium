@@ -533,6 +533,7 @@ def test_coletar_grava_fundos_e_qualidade_usa_os_campos(monkeypatch, tmp_path):
     assert recentes["historico_roes"]["valor"] == "[10.0, 10.0, 13.33]"
     assert recentes["cvm_data_ref"]["valor"] == "2025-12-31"
     assert recentes["cvm_dt_receb"]["valor"] == "2026-03-25"
+    assert recentes["cvm_divergencias"]["valor"] == "[]"
 
     ativo = {
         "ticker": "PETR4",
@@ -558,6 +559,8 @@ def _montar_zip_itr(
     docs: list[dict[str, str]],
     dfc: list[dict[str, str]],
     composicao: list[dict[str, str]],
+    dre: list[dict[str, str]] | None = None,
+    bpp: list[dict[str, str]] | None = None,
 ) -> Path:
     def _csv(cabecalho: str, linhas: list[str]) -> bytes:
         buf = io.StringIO()
@@ -593,6 +596,28 @@ def _montar_zip_itr(
             f"itr_cia_aberta_composicao_capital_{ano}.csv",
             _csv(_CABECALHO_COMP, linhas_comp),
         )
+        if dre is not None:
+            linhas_dre = [
+                f"{r['cnpj']};{r['dt_refer']};{r.get('versao', '1')};{r.get('denom', 'CIA TESTE')};"
+                f"00001;DF Consolidado - DRE;REAL;MIL;{r['ordem']};{r['dt_ini']};{r['dt_fim']};"
+                f"{r['conta']};{r.get('ds', 'Conta')};{r['valor']};S"
+                for r in dre
+            ]
+            pacote.writestr(
+                f"itr_cia_aberta_DRE_con_{ano}.csv",
+                _csv(_CABECALHO_DRE, linhas_dre),
+            )
+        if bpp is not None:
+            linhas_bpp = [
+                f"{r['cnpj']};{r['dt_refer']};{r.get('versao', '1')};{r.get('denom', 'CIA TESTE')};"
+                f"00001;DF Consolidado - BPP;REAL;MIL;{r['ordem']};{r['dt_fim']};"
+                f"{r['conta']};{r.get('ds', 'Conta')};{r['valor']};S"
+                for r in bpp
+            ]
+            pacote.writestr(
+                f"itr_cia_aberta_BPP_con_{ano}.csv",
+                _csv(_CABECALHO_BPP, linhas_bpp),
+            )
     return destino
 
 
@@ -673,6 +698,27 @@ def test_coletar_normaliza_escala_do_nro_acoes(monkeypatch, tmp_path):
     assert resumo["erros"] == []
     recentes = ler_recentes("PETR4")
     assert recentes["nro_acoes"]["valor"] == 900_000
+    assert recentes["cvm_divergencias"]["valor"] == "[]"
+
+    monkeypatch.setattr(
+        db,
+        "fundamentos_mais_recentes",
+        lambda ticker: {"nro_acoes": {"valor": 1_000_000.0}},
+    )
+    resumo_div = cvm_dfp.coletar(["PETR4"])
+
+    assert resumo_div["ok"] == 1
+    assert resumo_div["erros"] == []
+    recentes_div = ler_recentes("PETR4")
+    assert recentes_div["nro_acoes"]["valor"] == 900_000
+    assert json.loads(recentes_div["cvm_divergencias"]["valor"]) == [
+        {
+            "campo": "nro_acoes",
+            "cvm": 900_000,
+            "fundamentus": 1_000_000.0,
+            "diferenca_pct": 10.0,
+        }
+    ]
 
 
 def test_bpp_de_banco_escolhe_pl_pela_descricao(tmp_path):
@@ -822,3 +868,345 @@ def test_bpp_sem_descricao_usa_fallback_por_codigo(tmp_path):
         )
         == 1000.0
     )
+
+
+def test_fluxo_e_lucro_ltm_com_itr_e_dfp_anterior(tmp_path):
+    cnpj_fmt = "33.000.167/0001-01"
+    cnpj_dig = "33000167000101"
+
+    zip25 = _montar_zip_dfp(
+        tmp_path / "dfp_ltm_2025.zip",
+        2025,
+        docs=[{"cnpj": cnpj_fmt, "dt_refer": "2025-12-31", "dt_receb": "2026-03-25"}],
+        dre=[
+            {
+                "cnpj": cnpj_fmt,
+                "dt_refer": "2025-12-31",
+                "ordem": "PENÚLTIMO",
+                "dt_ini": "2024-01-01",
+                "dt_fim": "2024-12-31",
+                "conta": "3.11",
+                "valor": "80",
+            },
+            {
+                "cnpj": cnpj_fmt,
+                "dt_refer": "2025-12-31",
+                "ordem": "ÚLTIMO",
+                "dt_ini": "2025-01-01",
+                "dt_fim": "2025-12-31",
+                "conta": "3.11",
+                "valor": "100",
+            },
+        ],
+        bpp=[
+            {
+                "cnpj": cnpj_fmt,
+                "dt_refer": "2025-12-31",
+                "ordem": "ÚLTIMO",
+                "dt_fim": "2025-12-31",
+                "conta": "2.03",
+                "ds": "Patrimônio Líquido Consolidado",
+                "valor": "1000",
+            }
+        ],
+        dfc=[
+            {
+                "cnpj": cnpj_fmt,
+                "dt_refer": "2025-12-31",
+                "ordem": "ÚLTIMO",
+                "dt_ini": "2025-01-01",
+                "dt_fim": "2025-12-31",
+                "conta": "6.01",
+                "valor": "250",
+            }
+        ],
+        composicao=[
+            {
+                "cnpj": cnpj_fmt,
+                "dt_refer": "2025-12-31",
+                "total": "1000",
+                "tesouro": "0",
+            }
+        ],
+    )
+    zip26 = _montar_zip_itr(
+        tmp_path / "itr_ltm_2026.zip",
+        2026,
+        docs=[{"cnpj": cnpj_fmt, "dt_refer": "2026-09-30", "dt_receb": "2026-11-10"}],
+        dfc=[
+            {
+                "cnpj": cnpj_fmt,
+                "dt_refer": "2026-09-30",
+                "ordem": "PENÚLTIMO",
+                "dt_ini": "2025-01-01",
+                "dt_fim": "2025-09-30",
+                "conta": "6.01",
+                "valor": "200",
+            },
+            {
+                "cnpj": cnpj_fmt,
+                "dt_refer": "2026-09-30",
+                "ordem": "ÚLTIMO",
+                "dt_ini": "2026-01-01",
+                "dt_fim": "2026-09-30",
+                "conta": "6.01",
+                "valor": "300",
+            },
+        ],
+        dre=[
+            {
+                "cnpj": cnpj_fmt,
+                "dt_refer": "2026-09-30",
+                "ordem": "PENÚLTIMO",
+                "dt_ini": "2025-01-01",
+                "dt_fim": "2025-09-30",
+                "conta": "3.11",
+                "valor": "60",
+            },
+            {
+                "cnpj": cnpj_fmt,
+                "dt_refer": "2026-09-30",
+                "ordem": "ÚLTIMO",
+                "dt_ini": "2026-01-01",
+                "dt_fim": "2026-09-30",
+                "conta": "3.11",
+                "valor": "90",
+            },
+        ],
+        bpp=[
+            {
+                "cnpj": cnpj_fmt,
+                "dt_refer": "2026-09-30",
+                "ordem": "ÚLTIMO",
+                "dt_fim": "2026-09-30",
+                "conta": "2.03",
+                "ds": "Patrimônio Líquido Consolidado",
+                "valor": "1100",
+            }
+        ],
+        composicao=[
+            {
+                "cnpj": cnpj_fmt,
+                "dt_refer": "2026-09-30",
+                "total": "1000",
+                "tesouro": "0",
+            }
+        ],
+    )
+
+    dados = cvm_dfp.campos_por_cnpj(
+        [cnpj_fmt],
+        hoje=date(2026, 12, 14),
+        zips=[("DFP", 2025, zip25), ("ITR", 2026, zip26)],
+    )
+
+    campos = dados[cnpj_dig]
+    assert campos["fluxo_caixa_operacional"] == pytest.approx(350_000.0)
+    assert campos["fluxo_caixa_janela"] == "LTM"
+    assert campos["cvm_lucro_12m"] == pytest.approx(130_000.0)
+    assert campos["cvm_lucro_janela"] == "LTM"
+    assert campos["cvm_patrimonio_liquido"] == pytest.approx(1_100_000.0)
+    assert campos["cvm_roe_12m"] == pytest.approx(130_000.0 / 1_100_000.0 * 100.0)
+    assert campos["cvm_data_ref"] == "2026-09-30"
+    assert campos["cvm_dt_receb"] == "2026-11-10"
+
+
+def test_ltm_cai_para_ytd_sem_anterior(tmp_path):
+    cnpj_fmt = "33.000.167/0001-01"
+    cnpj_dig = "33000167000101"
+
+    zip25 = _montar_zip_dfp(
+        tmp_path / "dfp_ytd_2025.zip",
+        2025,
+        docs=[{"cnpj": cnpj_fmt, "dt_refer": "2025-12-31", "dt_receb": "2026-03-25"}],
+        dre=[
+            {
+                "cnpj": cnpj_fmt,
+                "dt_refer": "2025-12-31",
+                "ordem": "ÚLTIMO",
+                "dt_ini": "2025-01-01",
+                "dt_fim": "2025-12-31",
+                "conta": "3.11",
+                "valor": "100",
+            }
+        ],
+        bpp=[
+            {
+                "cnpj": cnpj_fmt,
+                "dt_refer": "2025-12-31",
+                "ordem": "ÚLTIMO",
+                "dt_fim": "2025-12-31",
+                "conta": "2.03",
+                "ds": "Patrimônio Líquido Consolidado",
+                "valor": "1000",
+            }
+        ],
+        dfc=[
+            {
+                "cnpj": cnpj_fmt,
+                "dt_refer": "2025-12-31",
+                "ordem": "ÚLTIMO",
+                "dt_ini": "2025-01-01",
+                "dt_fim": "2025-12-31",
+                "conta": "6.01",
+                "valor": "250",
+            }
+        ],
+        composicao=[],
+    )
+    zip26_sem_pen = _montar_zip_itr(
+        tmp_path / "itr_ytd_sem_pen_2026.zip",
+        2026,
+        docs=[{"cnpj": cnpj_fmt, "dt_refer": "2026-09-30", "dt_receb": "2026-11-10"}],
+        dfc=[
+            {
+                "cnpj": cnpj_fmt,
+                "dt_refer": "2026-09-30",
+                "ordem": "ÚLTIMO",
+                "dt_ini": "2026-01-01",
+                "dt_fim": "2026-09-30",
+                "conta": "6.01",
+                "valor": "300",
+            }
+        ],
+        dre=[
+            {
+                "cnpj": cnpj_fmt,
+                "dt_refer": "2026-09-30",
+                "ordem": "ÚLTIMO",
+                "dt_ini": "2026-01-01",
+                "dt_fim": "2026-09-30",
+                "conta": "3.11",
+                "valor": "90",
+            }
+        ],
+        bpp=[
+            {
+                "cnpj": cnpj_fmt,
+                "dt_refer": "2026-09-30",
+                "ordem": "ÚLTIMO",
+                "dt_fim": "2026-09-30",
+                "conta": "2.03",
+                "ds": "Patrimônio Líquido Consolidado",
+                "valor": "1100",
+            }
+        ],
+        composicao=[],
+    )
+
+    dados = cvm_dfp.campos_por_cnpj(
+        [cnpj_fmt],
+        hoje=date(2026, 12, 14),
+        zips=[("DFP", 2025, zip25), ("ITR", 2026, zip26_sem_pen)],
+    )
+    campos = dados[cnpj_dig]
+    assert campos["fluxo_caixa_operacional"] == pytest.approx(300_000.0)
+    assert campos["fluxo_caixa_janela"] == "YTD"
+    assert campos["cvm_lucro_12m"] == pytest.approx(90_000.0)
+    assert campos["cvm_lucro_janela"] == "YTD"
+
+    zip26_com_pen = _montar_zip_itr(
+        tmp_path / "itr_ytd_sem_dfp_2026.zip",
+        2026,
+        docs=[{"cnpj": cnpj_fmt, "dt_refer": "2026-09-30", "dt_receb": "2026-11-10"}],
+        dfc=[
+            {
+                "cnpj": cnpj_fmt,
+                "dt_refer": "2026-09-30",
+                "ordem": "PENÚLTIMO",
+                "dt_ini": "2025-01-01",
+                "dt_fim": "2025-09-30",
+                "conta": "6.01",
+                "valor": "200",
+            },
+            {
+                "cnpj": cnpj_fmt,
+                "dt_refer": "2026-09-30",
+                "ordem": "ÚLTIMO",
+                "dt_ini": "2026-01-01",
+                "dt_fim": "2026-09-30",
+                "conta": "6.01",
+                "valor": "300",
+            },
+        ],
+        composicao=[],
+    )
+    dados_sem_dfp = cvm_dfp.campos_por_cnpj(
+        [cnpj_fmt],
+        hoje=date(2026, 12, 14),
+        zips=[("ITR", 2026, zip26_com_pen)],
+    )
+    assert dados_sem_dfp[cnpj_dig]["fluxo_caixa_operacional"] == pytest.approx(300_000.0)
+    assert dados_sem_dfp[cnpj_dig]["fluxo_caixa_janela"] == "YTD"
+
+
+def test_comparar_fundamentos():
+    assert cvm_dfp.comparar_fundamentos(
+        {"nro_acoes": 11026869},
+        {"nro_acoes": 11026900000},
+    ) == []
+
+    div_acoes = cvm_dfp.comparar_fundamentos(
+        {"nro_acoes": 1000},
+        {"nro_acoes": 1500},
+    )
+    assert len(div_acoes) == 1
+    assert div_acoes[0]["campo"] == "nro_acoes"
+    assert div_acoes[0]["cvm"] == 1000
+    assert div_acoes[0]["fundamentus"] == 1500
+    assert div_acoes[0]["diferenca_pct"] == pytest.approx(33.33, abs=0.01)
+
+    div_lucro = cvm_dfp.comparar_fundamentos(
+        {"cvm_lucro_12m": 100_000},
+        {"lucro_12m": 80_000},
+    )
+    assert div_lucro == [
+        {
+            "campo": "lucro_12m",
+            "cvm": 100_000.0,
+            "fundamentus": 80_000.0,
+            "diferenca_pct": 25.0,
+        }
+    ]
+
+    assert cvm_dfp.comparar_fundamentos(
+        {"cvm_patrimonio_liquido": 1_000_000},
+        {"patrimonio_liquido": 1_000_000},
+    ) == []
+
+    div_roe = cvm_dfp.comparar_fundamentos(
+        {"cvm_roe_12m": 15},
+        {"roe": 10},
+    )
+    assert div_roe == [
+        {
+            "campo": "roe",
+            "cvm": 15.0,
+            "fundamentus": 10.0,
+            "diferenca_pct": 50.0,
+        }
+    ]
+
+    assert cvm_dfp.comparar_fundamentos(
+        {
+            "nro_acoes": 1000,
+            "cvm_lucro_12m": 100_000,
+            "cvm_patrimonio_liquido": 1_000_000,
+            "cvm_roe_12m": 15,
+        },
+        {},
+    ) == []
+
+    multi = cvm_dfp.comparar_fundamentos(
+        {
+            "nro_acoes": 1000,
+            "cvm_lucro_12m": 100_000,
+            "cvm_roe_12m": 15,
+        },
+        {
+            "nro_acoes": 1500,
+            "lucro_12m": 80_000,
+            "roe": 10,
+        },
+    )
+    assert [item["campo"] for item in multi] == ["lucro_12m", "nro_acoes", "roe"]

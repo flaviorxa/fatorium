@@ -276,9 +276,9 @@ def _ler_contas(
 
             ordem = _campo(linha, col_ordem).upper()
             chave = (cnpj_dig, dt_refer, ordem, cd_conta)
-            if versao < versoes.get(chave, -1):
+            versao_ant = versoes.get(chave, -1)
+            if versao < versao_ant:
                 continue
-            versoes[chave] = versao
 
             dt_ini = _parse_data(_campo(linha, col_ini))
             dt_fim = _parse_data(_campo(linha, col_fim))
@@ -293,6 +293,12 @@ def _ler_contas(
                 if (dt_ini is not None and dt_fim is not None)
                 else None
             )
+            if versao == versao_ant and chave in resultado:
+                prev_dias = resultado[chave].get("dias")
+                if dias is not None and prev_dias is not None and dias < prev_dias:
+                    continue
+
+            versoes[chave] = versao
             resultado[chave] = {
                 "valor": num * _escala(_campo(linha, col_escala)),
                 "ano": ano,
@@ -314,11 +320,122 @@ def _indexar_por_doc(
     return indice
 
 
-def _escolher_ordem(por_ordem: dict[str, dict[str, dict[str, Any]]]) -> str | None:
-    for candidata in ("ÚLTIMO", "ULTIMO"):
+def _ordem_por_nomes(
+    por_ordem: dict[str, dict[str, dict[str, Any]]],
+    nomes: tuple[str, ...],
+) -> str | None:
+    for candidata in nomes:
         if candidata in por_ordem:
             return candidata
-    return next(iter(por_ordem), None)
+    return None
+
+
+def _escolher_conta(
+    contas: dict[str, dict[str, Any]],
+    codigos: tuple[str, ...],
+    ignorar_zero: bool = False,
+) -> dict[str, Any] | None:
+    for cod in codigos:
+        cand = contas.get(cod)
+        if cand is None:
+            continue
+        if ignorar_zero and cand["valor"] == 0:
+            continue
+        return cand
+    return None
+
+
+def _conta_recorrente(
+    cnpj: str,
+    docs_desc: list[tuple[str, dict[str, Any], int]],
+    zips_dados: list[dict[str, Any]],
+    extrato: str,
+    codigos: tuple[str, ...],
+    hoje: date,
+    max_age_days: int | None,
+) -> tuple[float, str, dict[str, Any]] | None:
+    """Extrai conta recorrente (DFC/DRE) anual ou LTM quando o documento mais recente é ITR."""
+
+    ignorar_zero = extrato == "dre"
+    doc_atual: dict[str, Any] | None = None
+    tipo_atual = ""
+    por_ordem_atual: dict[str, dict[str, dict[str, Any]]] = {}
+
+    for tipo, doc, zip_idx in docs_desc:
+        por_ordem = zips_dados[zip_idx][extrato].get((cnpj, doc["dt_refer"]), {})
+        if any(
+            _escolher_conta(contas, codigos, ignorar_zero=ignorar_zero) is not None
+            for contas in por_ordem.values()
+        ):
+            doc_atual = doc
+            tipo_atual = tipo
+            por_ordem_atual = por_ordem
+            break
+
+    if doc_atual is None:
+        return None
+
+    dt_ref_d = _parse_data(doc_atual["dt_refer"])
+    if dt_ref_d is None:
+        return None
+    if max_age_days is not None and (hoje - dt_ref_d).days > max_age_days:
+        return None
+
+    ordem_atual = _ordem_por_nomes(por_ordem_atual, ("ÚLTIMO", "ULTIMO"))
+    if ordem_atual is None:
+        return None
+    info_atual = _escolher_conta(
+        por_ordem_atual[ordem_atual], codigos, ignorar_zero=ignorar_zero
+    )
+    if info_atual is None:
+        return None
+
+    valor_atual = float(info_atual["valor"])
+    dias_atual = info_atual.get("dias")
+    eh_anual = (
+        (300 <= dias_atual <= 400)
+        if dias_atual is not None
+        else (tipo_atual == "DFP")
+    )
+    if eh_anual:
+        return (valor_atual, "anual", doc_atual)
+
+    ordem_pen = _ordem_por_nomes(por_ordem_atual, ("PENÚLTIMO", "PENULTIMO"))
+    info_pen = (
+        _escolher_conta(por_ordem_atual[ordem_pen], codigos, ignorar_zero=ignorar_zero)
+        if ordem_pen is not None
+        else None
+    )
+
+    valor_anual_anterior: float | None = None
+    if info_pen is not None:
+        for tipo_ant, doc_ant, zip_idx_ant in docs_desc:
+            if tipo_ant != "DFP" or doc_ant["dt_refer"] >= doc_atual["dt_refer"]:
+                continue
+            por_ordem_ant = zips_dados[zip_idx_ant][extrato].get(
+                (cnpj, doc_ant["dt_refer"]), {}
+            )
+            ordem_ant = _ordem_por_nomes(por_ordem_ant, ("ÚLTIMO", "ULTIMO"))
+            if ordem_ant is None:
+                continue
+            info_ant = _escolher_conta(
+                por_ordem_ant[ordem_ant], codigos, ignorar_zero=ignorar_zero
+            )
+            if info_ant is None:
+                continue
+            dias_ant = info_ant.get("dias")
+            if dias_ant is not None and not (300 <= dias_ant <= 400):
+                continue
+            valor_anual_anterior = float(info_ant["valor"])
+            break
+
+    if info_pen is not None and valor_anual_anterior is not None:
+        return (
+            valor_atual + valor_anual_anterior - float(info_pen["valor"]),
+            "LTM",
+            doc_atual,
+        )
+    return (valor_atual, "YTD", doc_atual)
 
 
 def _mesclar_prioritario(
@@ -401,42 +518,30 @@ def campos_por_cnpj(
 
         with zipfile.ZipFile(caminho) as pacote:
             docs = ler_documentos(pacote, tipo_up, ano, cnpjs_fmt)
-            if tipo_up == "DFP":
-                for sufixo in ("con", "ind"):
-                    _mesclar_prioritario(
-                        dre,
-                        _ler_contas(
-                            pacote,
-                            f"{tipo_min}_cia_aberta_DRE_{sufixo}_{ano}.csv",
-                            cnpjs_fmt,
-                            CAMPOS_DRE_LUCRO,
-                        ),
-                    )
-                    _mesclar_prioritario(
-                        bpp,
-                        _ler_contas(
-                            pacote,
-                            f"{tipo_min}_cia_aberta_BPP_{sufixo}_{ano}.csv",
-                            cnpjs_fmt,
-                            CAMPOS_BPP_PL,
-                        ),
-                    )
-                    _mesclar_prioritario(
-                        dfc,
-                        _ler_contas(
-                            pacote,
-                            f"{tipo_min}_cia_aberta_DFC_MI_{sufixo}_{ano}.csv",
-                            cnpjs_fmt,
-                            {"6.01"},
-                        ),
-                    )
-            else:
-                # ponytail: ITR lê só consolidado/DFC+composição; incluir individual se faltar cobertura
+            for sufixo in ("con", "ind"):
+                _mesclar_prioritario(
+                    dre,
+                    _ler_contas(
+                        pacote,
+                        f"{tipo_min}_cia_aberta_DRE_{sufixo}_{ano}.csv",
+                        cnpjs_fmt,
+                        CAMPOS_DRE_LUCRO,
+                    ),
+                )
+                _mesclar_prioritario(
+                    bpp,
+                    _ler_contas(
+                        pacote,
+                        f"{tipo_min}_cia_aberta_BPP_{sufixo}_{ano}.csv",
+                        cnpjs_fmt,
+                        CAMPOS_BPP_PL,
+                    ),
+                )
                 _mesclar_prioritario(
                     dfc,
                     _ler_contas(
                         pacote,
-                        f"{tipo_min}_cia_aberta_DFC_MI_con_{ano}.csv",
+                        f"{tipo_min}_cia_aberta_DFC_MI_{sufixo}_{ano}.csv",
                         cnpjs_fmt,
                         {"6.01"},
                     ),
@@ -489,7 +594,21 @@ def campos_por_cnpj(
         )
         campos: dict[str, Any] = {}
         doc_fluxo: dict[str, Any] | None = None
+        doc_lucro: dict[str, Any] | None = None
         doc_acoes: dict[str, Any] | None = None
+        doc_pl: dict[str, Any] | None = None
+
+        fluxo = _conta_recorrente(
+            cnpj, docs_desc, zips_dados, "dfc", ("6.01",), hoje, max_age_days
+        )
+        if fluxo is not None:
+            campos["fluxo_caixa_operacional"], campos["fluxo_caixa_janela"], doc_fluxo = fluxo
+
+        lucro = _conta_recorrente(
+            cnpj, docs_desc, zips_dados, "dre", CAMPOS_DRE_LUCRO, hoje, max_age_days
+        )
+        if lucro is not None:
+            campos["cvm_lucro_12m"], campos["cvm_lucro_janela"], doc_lucro = lucro
 
         for _, doc, zip_idx in docs_desc:
             dt_ref_d = _parse_data(doc["dt_refer"])
@@ -498,14 +617,6 @@ def campos_por_cnpj(
             if max_age_days is not None and (hoje - dt_ref_d).days > max_age_days:
                 continue
 
-            por_ordem_dfc = zips_dados[zip_idx]["dfc"].get((cnpj, doc["dt_refer"]), {})
-            if doc_fluxo is None and por_ordem_dfc:
-                ordem = _escolher_ordem(por_ordem_dfc)
-                info_fco = por_ordem_dfc.get(ordem or "", {}).get("6.01")
-                if info_fco is not None:
-                    campos["fluxo_caixa_operacional"] = float(info_fco["valor"])
-                    doc_fluxo = doc
-
             comp = zips_dados[zip_idx]["composicao"].get((cnpj, doc["dt_refer"]))
             if doc_acoes is None and comp is not None:
                 nro_acoes = int(comp["total"] - comp["tesouro"])
@@ -513,8 +624,28 @@ def campos_por_cnpj(
                     campos["nro_acoes"] = nro_acoes
                     doc_acoes = doc
 
-            if doc_fluxo is not None and doc_acoes is not None:
+            por_ordem_bpp = zips_dados[zip_idx]["bpp"].get((cnpj, doc["dt_refer"]), {})
+            if doc_pl is None and por_ordem_bpp:
+                ordem_bpp = _ordem_por_nomes(por_ordem_bpp, ("ÚLTIMO", "ULTIMO"))
+                if ordem_bpp is not None:
+                    pl_atual = _patrimonio_do_bpp(por_ordem_bpp[ordem_bpp])
+                    if pl_atual is not None:
+                        campos["cvm_patrimonio_liquido"] = pl_atual
+                        doc_pl = doc
+
+            if doc_acoes is not None and doc_pl is not None:
                 break
+
+        if (
+            "cvm_lucro_12m" in campos
+            and "cvm_patrimonio_liquido" in campos
+            and campos["cvm_patrimonio_liquido"] > 0
+        ):
+            campos["cvm_roe_12m"] = (
+                float(campos["cvm_lucro_12m"])
+                / float(campos["cvm_patrimonio_liquido"])
+                * 100.0
+            )
 
         roe_por_ano: dict[int, float] = {}
         docs_dfp_asc = sorted(
@@ -532,12 +663,9 @@ def campos_por_cnpj(
             for ordem in ordens:
                 contas_dre = dre_doc[ordem]
                 contas_bpp = bpp_doc.get(ordem, {})
-                lucro_info: dict[str, Any] | None = None
-                for cod in CAMPOS_DRE_LUCRO:
-                    cand = contas_dre.get(cod)
-                    if cand is not None and cand["valor"] != 0:
-                        lucro_info = cand
-                        break
+                lucro_info = _escolher_conta(
+                    contas_dre, CAMPOS_DRE_LUCRO, ignorar_zero=True
+                )
                 if lucro_info is None:
                     continue
                 dias = lucro_info.get("dias")
@@ -557,7 +685,9 @@ def campos_por_cnpj(
                 [round(roe_por_ano[a], 2) for a in ultimos_anos]
             )
 
-        docs_ref = [d for d in (doc_fluxo, doc_acoes) if d is not None]
+        docs_ref = [
+            d for d in (doc_fluxo, doc_acoes, doc_lucro, doc_pl) if d is not None
+        ]
         if docs_ref:
             doc_ref = max(docs_ref, key=lambda d: (d["dt_refer"], d["dt_receb"]))
             if doc_ref.get("dt_refer"):
@@ -569,6 +699,63 @@ def campos_por_cnpj(
             resultado[cnpj] = campos
 
     return resultado
+
+
+def _num_valido(valor: Any) -> float | None:
+    if isinstance(valor, bool):
+        return None
+    numero = _numero(valor)
+    if numero is None or not math.isfinite(numero):
+        return None
+    return numero
+
+
+def comparar_fundamentos(
+    cvm: dict[str, Any],
+    atuais: dict[str, Any],
+) -> list[dict[str, Any]]:
+    """Compara fundamentos da CVM com os atuais (Fundamentus) e lista divergências."""
+
+    divergencias: list[dict[str, Any]] = []
+
+    cvm_acoes = _num_valido(cvm.get("nro_acoes"))
+    atual_acoes = _num_valido(atuais.get("nro_acoes"))
+    if cvm_acoes is not None and atual_acoes is not None and atual_acoes != 0:
+        norm = ajustar_escala_acoes(cvm_acoes, atual_acoes)
+        if norm is not None:
+            diff = abs(norm / atual_acoes - 1.0) * 100.0
+            if diff > 5.0:
+                divergencias.append(
+                    {
+                        "campo": "nro_acoes",
+                        "cvm": norm,
+                        "fundamentus": atual_acoes,
+                        "diferenca_pct": round(diff, 2),
+                    }
+                )
+
+    for campo, chave_cvm, limite in (
+        ("lucro_12m", "cvm_lucro_12m", 10.0),
+        ("patrimonio_liquido", "cvm_patrimonio_liquido", 10.0),
+        ("roe", "cvm_roe_12m", 20.0),
+    ):
+        cvm_val = _num_valido(cvm.get(chave_cvm))
+        atual_val = _num_valido(atuais.get(campo))
+        if cvm_val is None or atual_val is None or atual_val == 0:
+            continue
+        diff = abs(cvm_val / atual_val - 1.0) * 100.0
+        if diff > limite:
+            divergencias.append(
+                {
+                    "campo": campo,
+                    "cvm": cvm_val,
+                    "fundamentus": atual_val,
+                    "diferenca_pct": round(diff, 2),
+                }
+            )
+
+    divergencias.sort(key=lambda item: item["campo"])
+    return divergencias
 
 
 def coletar(
@@ -633,21 +820,32 @@ def coletar(
             sem_dado += 1
             continue
         dados_gravar = dict(campos)
+        existentes: dict[str, Any] = {}
+        try:
+            existentes = db.fundamentos_mais_recentes(ticker) or {}
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "falha ao ler fundamentos recentes para %s: %s",
+                ticker,
+                exc,
+            )
+
         if dados_gravar.get("nro_acoes") is not None:
-            referencia = None
-            try:
-                item_ref = (db.fundamentos_mais_recentes(ticker) or {}).get("nro_acoes")
-                if isinstance(item_ref, dict):
-                    referencia = item_ref.get("valor")
-            except Exception as exc:  # noqa: BLE001
-                logger.warning(
-                    "falha ao ler referencia de nro_acoes para %s: %s",
-                    ticker,
-                    exc,
-                )
+            item_ref = existentes.get("nro_acoes")
+            referencia = item_ref.get("valor") if isinstance(item_ref, dict) else None
             ajustado = ajustar_escala_acoes(dados_gravar["nro_acoes"], referencia)
             if ajustado is not None:
                 dados_gravar["nro_acoes"] = ajustado
+
+        atuais = {
+            campo: info.get("valor")
+            for campo, info in existentes.items()
+            if isinstance(info, dict)
+        }
+        dados_gravar["cvm_divergencias"] = json.dumps(
+            comparar_fundamentos(dados_gravar, atuais),
+            ensure_ascii=False,
+        )
         ref = (
             dados_gravar.get("cvm_dt_receb")
             or dados_gravar.get("cvm_data_ref")

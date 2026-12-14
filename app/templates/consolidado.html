@@ -128,7 +128,7 @@
         {% set indicadores = item.get("indicadores", {}) %}
         <tr>
           <td class="num">{{ loop.index }}</td>
-          <td><a href="/ativos/{{ item.ticker }}">{{ item.ticker }}</a>{% if item.defasado %}<span class="badge-defasagem" title="Último dado de fundamentos com {{ item.dias_ref }} dias (> 210)">defasado</span>{% endif %}</td>
+          <td><a href="/ativos/{{ item.ticker }}">{{ item.ticker }}</a>{% if item.defasado %}<span class="badge-defasagem" title="Último dado de {{ item.defasado_origem }} com {{ item.dias_ref }} dias (> 210)">defasado</span>{% endif %}</td>
           <td>{{ nome_classe(item.classe) }}</td>
           <td class="num">
             {% if modo == "equilibrado" %}

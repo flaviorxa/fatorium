@@ -1515,4 +1515,71 @@ def test_pagina_fontes_mostra_botao_cvm_dfp(cliente):
     assert "Atualizar CVM (DFP)" in resposta.text
 
 
+def test_pagina_ativo_mostra_cvm_e_conversao(cliente):
+    db.gravar_fundos(
+        "PETR4",
+        "2026-11-10",
+        {
+            "fluxo_caixa_operacional": 119.3,
+            "fluxo_caixa_janela": "LTM",
+            "cvm_lucro_12m": 100.0,
+            "cvm_patrimonio_liquido": 500.0,
+            "cvm_roe_12m": 20.0,
+            "historico_roes": json.dumps([17.0, 19.0, 21.0]),
+            "cvm_data_ref": "2026-09-30",
+            "cvm_dt_receb": "2026-11-10",
+            "cvm_divergencias": json.dumps(
+                [
+                    {
+                        "campo": "roe",
+                        "cvm": 20.0,
+                        "fundamentus": 15.0,
+                        "diferenca_pct": 33.33,
+                    }
+                ]
+            ),
+        },
+        "cvm_dfp",
+    )
+
+    resposta = cliente.get("/ativos/PETR4")
+
+    assert resposta.status_code == 200
+    assert "Fluxo de caixa operacional (LTM)" in resposta.text
+    assert "Conversão de caixa" in resposta.text
+    assert "ROE histórico (CVM)" in resposta.text
+    assert "CVM diverge da fonte principal" in resposta.text
+    assert "ROE" in resposta.text
+
+
+def test_badge_consolidado_prefere_cvm_data_ref(cliente):
+    hoje = date.today()
+    recente = (hoje - timedelta(days=30)).isoformat()
+    ref_1 = (hoje - timedelta(days=10)).isoformat()
+    ref_2 = (hoje - timedelta(days=9)).isoformat()
+
+    _inserir_ranking(
+        ticker="PETR4",
+        estrategia="graham",
+        dados_extra={"data_ref": "2025-01-01"},
+    )
+    db.gravar_fundos("PETR4", ref_1, {"cvm_data_ref": recente}, "cvm_dfp")
+
+    resposta_ok = cliente.get(
+        "/rankings/consolidado?modo=personalizado&listas=graham"
+    )
+    assert resposta_ok.status_code == 200
+    assert "defasado" not in resposta_ok.text
+
+    db.gravar_fundos("PETR4", ref_2, {"cvm_data_ref": "2025-01-01"}, "cvm_dfp")
+
+    resposta_defasado = cliente.get(
+        "/rankings/consolidado?modo=personalizado&listas=graham"
+    )
+    assert resposta_defasado.status_code == 200
+    assert "defasado" in resposta_defasado.text
+    assert 'title="Último dado de CVM' in resposta_defasado.text
+
+
+
 

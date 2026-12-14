@@ -249,6 +249,12 @@
   <section aria-labelledby="bloco-demonstracoes">
     <h2 id="bloco-demonstracoes">Demonstrações</h2>
     <p class="ajuda">Data de referência do bloco: {{ data_fundamentos or "N/A" }}. Cada indicador mostra a fonte e a data do próprio campo.</p>
+    {% if divergencias_cvm %}
+      <p class="aviso" role="status">
+        CVM diverge da fonte principal:
+        {% for d in divergencias_cvm %}{{ d.rotulo }} — CVM {{ formato.numero(d.cvm) }} × {{ formato.numero(d.fundamentus) }} ({{ formato.percentual(d.diferenca_pct) }}){% if not loop.last %} · {% endif %}{% endfor %}.
+      </p>
+    {% endif %}
     <div class="tabela-rolagem">
       <table>
         <thead><tr><th scope="col">Indicador</th><th scope="col" class="num">Valor</th><th scope="col">Fonte</th><th scope="col">Data de referência</th></tr></thead>

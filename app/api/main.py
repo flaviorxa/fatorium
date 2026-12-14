@@ -8,6 +8,7 @@ import io
 import json
 import logging
 import math
+import statistics
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Iterator
 from urllib.parse import parse_qs, urlencode
@@ -1519,6 +1520,39 @@ def _aporte(valor: Any) -> float | None:
     return numero
 
 
+def _referencias_cvm(tickers: list[str]) -> dict[str, str]:
+    """Último valor de cvm_data_ref (pelo maior data_ref) por ticker (uma consulta por lote)."""
+
+    unicos = list(dict.fromkeys(str(t).strip().upper() for t in tickers if t))
+    if not unicos:
+        return {}
+    resultado: dict[str, str] = {}
+    try:
+        with db.conectar() as conn:
+            for inicio in range(0, len(unicos), 500):
+                lote = unicos[inicio : inicio + 500]
+                marcadores = ", ".join("?" for _ in lote)
+                linhas = conn.execute(
+                    f"""
+                    SELECT ticker, valor, MAX(data_ref) AS ref
+                      FROM fundamentos
+                     WHERE campo = 'cvm_data_ref'
+                       AND ticker IN ({marcadores})
+                     GROUP BY ticker
+                    """,
+                    lote,
+                ).fetchall()
+                for linha in linhas:
+                    bruto = linha["valor"]
+                    texto = str(bruto).strip() if bruto is not None else ""
+                    ref = texto or str(linha["ref"] or "").strip()
+                    if ref:
+                        resultado[str(linha["ticker"])] = ref
+    except Exception:  # noqa: BLE001
+        return {}
+    return resultado
+
+
 @app.get("/rankings/consolidado", response_class=HTMLResponse)
 def pagina_ranking_consolidado(request: Request) -> HTMLResponse:
     params = request.query_params
@@ -1579,9 +1613,20 @@ def pagina_ranking_consolidado(request: Request) -> HTMLResponse:
         item["onde_aparece"] = _onde_aparece(item)
 
     hoje = date.today()
+    refs_cvm = _referencias_cvm([item["ticker"] for item in itens])
     for item in itens:
-        item["dias_ref"] = consolidado.dias_desde_data_ref(item, hoje)
-        item["defasado"] = item["dias_ref"] is not None and item["dias_ref"] > 210
+        ticker_item = str(item.get("ticker") or "").strip().upper()
+        if ticker_item in refs_cvm:
+            dias_ref = consolidado.dias_desde_data_ref(
+                {"data_ref": refs_cvm[ticker_item]}, hoje
+            )
+            origem = "CVM"
+        else:
+            dias_ref = consolidado.dias_desde_data_ref(item, hoje)
+            origem = "fonte"
+        item["dias_ref"] = dias_ref
+        item["defasado"] = dias_ref is not None and dias_ref > 210
+        item["defasado_origem"] = origem
     aporte = _aporte(params.get("aporte"))
     rebalanceamento = (
         consolidado.sugerir_rebalanceamento_top10(itens, aporte) if aporte else None
@@ -3227,6 +3272,153 @@ def pagina_ativo(request: Request, ticker: str) -> HTMLResponse:
         )
         for chave, rotulo, tipo in INDICADORES_DEMONSTRACOES
     ]
+
+    campos_fund = dados["fundamentos"].get("campos") or {}
+    cvm_data_ref = campos_fund.get("cvm_data_ref")
+    data_cvm_br = formato.data_br(cvm_data_ref) or formato.data_br(data_fundamentos)
+    data_cvm_receb_br = formato.data_br(campos_fund.get("cvm_dt_receb")) or formato.data_br(
+        data_fundamentos
+    )
+
+    if campos_fund.get("fluxo_caixa_operacional") is not None:
+        janela_fluxo = str(campos_fund.get("fluxo_caixa_janela") or "").strip()
+        rotulo_fluxo = (
+            f"Fluxo de caixa operacional ({janela_fluxo})"
+            if janela_fluxo
+            else "Fluxo de caixa operacional"
+        )
+        linhas_demonstracoes.append(
+            _linha_fundamento(
+                "fluxo_caixa_operacional",
+                campos_fund.get("fluxo_caixa_operacional"),
+                rotulo_fluxo,
+                "moeda",
+                None,
+                detalhes_fundamentos,
+                formato.data_br(data_fundamentos),
+                indicadores,
+            )
+        )
+
+    if campos_fund.get("cvm_lucro_12m") is not None:
+        valor_lucro_cvm = formato.moeda(campos_fund.get("cvm_lucro_12m"))
+        if valor_lucro_cvm is not None:
+            janela_lucro = str(campos_fund.get("cvm_lucro_janela") or "").strip()
+            linhas_demonstracoes.append(
+                {
+                    "rotulo": (
+                        f"Lucro 12m (CVM — {janela_lucro})"
+                        if janela_lucro
+                        else "Lucro 12m (CVM)"
+                    ),
+                    "valor": valor_lucro_cvm,
+                    "motivo": None,
+                    "fonte": "cvm_dfp",
+                    "data_ref": data_cvm_receb_br,
+                }
+            )
+
+    if campos_fund.get("cvm_patrimonio_liquido") is not None:
+        valor_pl_cvm = formato.moeda(campos_fund.get("cvm_patrimonio_liquido"))
+        if valor_pl_cvm is not None:
+            linhas_demonstracoes.append(
+                {
+                    "rotulo": "Patrimônio líquido (CVM)",
+                    "valor": valor_pl_cvm,
+                    "motivo": None,
+                    "fonte": "cvm_dfp",
+                    "data_ref": data_cvm_receb_br,
+                }
+            )
+
+    if campos_fund.get("cvm_roe_12m") is not None:
+        valor_roe_cvm = formato.percentual(campos_fund.get("cvm_roe_12m"))
+        if valor_roe_cvm is not None:
+            linhas_demonstracoes.append(
+                {
+                    "rotulo": "ROE 12m (CVM)",
+                    "valor": valor_roe_cvm,
+                    "motivo": None,
+                    "fonte": "cvm_dfp",
+                    "data_ref": data_cvm_receb_br,
+                }
+            )
+
+    fluxo_num = formato.converter_numero(campos_fund.get("fluxo_caixa_operacional"))
+    lucro_num = formato.converter_numero(campos_fund.get("lucro_12m"))
+    if lucro_num is None:
+        lucro_num = formato.converter_numero(campos_fund.get("cvm_lucro_12m"))
+    if fluxo_num is not None and lucro_num is not None and lucro_num > 0:
+        valor_conv = formato.percentual(fluxo_num / lucro_num * 100)
+        if valor_conv is not None:
+            linhas_demonstracoes.append(
+                {
+                    "rotulo": "Conversão de caixa (fluxo / lucro)",
+                    "valor": valor_conv,
+                    "motivo": None,
+                    "fonte": "calculado (CVM)",
+                    "data_ref": data_cvm_br,
+                }
+            )
+
+    roes_bruto = campos_fund.get("historico_roes")
+    roes_lista: list[float] = []
+    if isinstance(roes_bruto, str) and roes_bruto.strip():
+        try:
+            roes_parseado = json.loads(roes_bruto)
+        except (TypeError, ValueError):
+            roes_parseado = None
+        if isinstance(roes_parseado, list):
+            for item_roe in roes_parseado:
+                num_roe = formato.converter_numero(item_roe)
+                if num_roe is not None:
+                    roes_lista.append(num_roe)
+    if len(roes_lista) >= 3:
+        media_roe = statistics.mean(roes_lista)
+        desvio_roe = statistics.pstdev(roes_lista)
+        linhas_demonstracoes.append(
+            {
+                "rotulo": "ROE histórico (CVM)",
+                "valor": (
+                    f"média {formato.percentual(media_roe)} · "
+                    f"desvio {formato.numero(desvio_roe)} p.p. · "
+                    f"{len(roes_lista)} anos "
+                    f"(mín {formato.percentual(min(roes_lista))} a "
+                    f"máx {formato.percentual(max(roes_lista))})"
+                ),
+                "motivo": None,
+                "fonte": "calculado (CVM)",
+                "data_ref": data_cvm_br,
+            }
+        )
+
+    rotulos_div = {
+        "nro_acoes": "Número de ações",
+        "lucro_12m": "Lucro 12m",
+        "patrimonio_liquido": "Patrimônio líquido",
+        "roe": "ROE",
+    }
+    divergencias_cvm: list[dict[str, Any]] = []
+    bruto_div = campos_fund.get("cvm_divergencias")
+    if isinstance(bruto_div, str) and bruto_div.strip():
+        try:
+            lista_div = json.loads(bruto_div)
+        except (TypeError, ValueError):
+            lista_div = None
+        if isinstance(lista_div, list):
+            for item_div in lista_div:
+                if not isinstance(item_div, dict):
+                    continue
+                campo_div = str(item_div.get("campo") or "").strip()
+                if not campo_div:
+                    continue
+                divergencias_cvm.append(
+                    {
+                        **item_div,
+                        "rotulo": rotulos_div.get(campo_div, campo_div),
+                    }
+                )
+
     # ETF: patrimônio, taxa de administração e cotistas vêm do Status Invest.
     if dados["ativo"]["classe"] == "etf":
         campos_etf = dados["fundamentos"].get("campos") or {}
@@ -3337,6 +3529,7 @@ def pagina_ativo(request: Request, ticker: str) -> HTMLResponse:
             data_fundamentos=formato.data_br(data_fundamentos),
             data_provento=formato.data_br(data_provento),
             linhas_demonstracoes=linhas_demonstracoes,
+            divergencias_cvm=divergencias_cvm,
             linhas_proventos=linhas_proventos,
             consenso=consenso,
             avaliacao_cripto=avaliacao_cripto,
