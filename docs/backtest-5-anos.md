@@ -1,4 +1,7 @@
-# Backtest de 5 Anos — FATORIUM vs Ibovespa (2021–2026)
+# Backtest de 5 Anos (v1 — Histórico) — FATORIUM vs Ibovespa (2021–2026)
+
+> [!NOTE]
+> **Registro histórico (v1):** Esta foi a primeira versão do estudo, mantida para transparência. Após uma auditoria forense contra *look-ahead bias* e indisciplina *point-in-time* ([auditoria-pit-v1.md](auditoria-pit-v1.md)), que identificou inflação por viés de sobrevivência e base acionária estática de 2026, publicamos o **[Backtest v2 (PIT Rigoroso)](backtest-5-anos-v2-pit.md)** com `COTAHIST` da B3 (335 ações, incluindo 92 deslistadas), `composicao_capital` histórica, `T+1 open` e 6 trilhas paralelas de calendário.
 
 > **Estudo quantitativo informativo.** Não é recomendação de investimento nem consultoria regulada pela CVM/Anbima. Retorno passado não garante retorno futuro.
 

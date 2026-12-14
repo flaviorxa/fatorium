@@ -30,14 +30,19 @@ sem serviço pago.
 
 ## Backtest de 5 anos (2021–2026)
 
-Testamos o **Ranking Consolidado Top 10** com rebalanceamento semestral sobre toda a B3 líquida (205 ações > R$ 1M/dia) e sobre a carteira do Ibovespa (76 ações), reconstruindo os fundamentos ponto-no-tempo via DFP/ITR da CVM (`DT_RECEB <= data`), com custo operacional de 10 bps por giro:
+Testamos o **Ranking Consolidado Top 10** com rebalanceamento semestral em janela de 5 anos contra o Ibovespa (`^BVSP`). Após publicar a [v1 histórica](docs/backtest-5-anos.md) (`+99,4%` na B3 > R\$ 1M), realizamos uma [auditoria forense PIT](docs/auditoria-pit-v1.md) que apontou ~23–25 p.p. de inflação por viés de sobrevivência e base acionária estática de 2026.
 
-- **B3 > R$ 1M/dia (Equal-Weight):** +14,6% (2,8% a.a.)
-- **Ibovespa (`^BVSP`):** +53,8% (9,0% a.a.)
-- **FATORIUM Top 10 na B3 > R$ 1M:** **+76,2%** (9 listas, c/ `trend_template`) e **+99,4%** (8 listas, s/ `trend_template`)
-- **FATORIUM Top 10 no IBOV:** **+65,3%** (9 listas) e **+89,1%** (8 listas, s/ `trend_template`)
+Na **v2 (PIT rigoroso)** — usando **B3 `COTAHIST` (335 ações, incluindo 92 deslistadas/incorporadas)**, **`composicao_capital` histórica da CVM (`DT_RECEB <= data`)**, `ITR 2016–2019`, execução em **`T+1 open`**, deduplicação por emissor, **20 bps** de custo e **6 trilhas paralelas de calendário** — a média das 6 trilhas foi:
 
-Veja o estudo completo, as 10 carteiras semestrais, a metodologia e as limitações em [docs/backtest-5-anos.md](docs/backtest-5-anos.md).
+- **B3 `COTAHIST` > R\$ 1M/dia (Equal-Weight):** +11,3%
+- **Ibovespa (`^BVSP`):** +49,4%
+- **FATORIUM Top 10 (9 listas, c/ `trend_template`):** **+63,5%** *(10 bps: +65,5%)*
+- **FATORIUM Top 10 (8 listas, s/ `trend_template`):** **+74,7%** *(10 bps: +76,5% · pós-IR: +59,9%)* — superou o Ibovespa em **6 de 6 trilhas de calendário**
+
+Veja os relatórios completos:
+- [docs/backtest-5-anos-v2-pit.md](docs/backtest-5-anos-v2-pit.md) — **Backtest v2 (PIT rigoroso)**
+- [docs/auditoria-pit-v1.md](docs/auditoria-pit-v1.md) — **Auditoria forense da v1**
+- [docs/backtest-5-anos.md](docs/backtest-5-anos.md) — **Estudo v1 (histórico)**
 
 ## Instalação rápida (Docker)
 
