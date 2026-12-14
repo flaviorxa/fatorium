@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import re
+from datetime import date, timedelta
 from typing import Any
 
 import pandas as pd
 import yfinance as yf
 
 from app import config, db
+from app.fontes import cotahist_b3
 from app.fontes.base import Resultado, com_prazo, com_retry, validar_cotacoes
 
 _TICKER_B3 = re.compile(r"^[A-Z][A-Z0-9]{3}\d{1,2}$")
@@ -50,6 +52,46 @@ def _data_texto(indice: Any) -> str:
     return ts.strftime("%Y-%m-%d")
 
 
+def _barra_atrasada(df: pd.DataFrame) -> bool:
+    """True quando a última barra tem mais de 2 dias úteis de atraso."""
+    if df is None or df.empty:
+        return True
+    try:
+        ultima = date.fromisoformat(str(df.iloc[-1]["data"])[:10])
+    except (TypeError, ValueError):
+        return True
+    hoje = date.today()
+    atraso = 0
+    cursor = ultima + timedelta(days=1)
+    while cursor <= hoje:
+        if cursor.weekday() < 5:
+            atraso += 1
+        cursor += timedelta(days=1)
+    return atraso > 2
+
+
+def _cotacoes_cotahist(ticker: str, aviso: str) -> pd.DataFrame | Resultado:
+    """Usa o COTAHIST da B3 (só ações) como fallback; nunca levanta."""
+    if not _TICKER_B3.match(ticker):
+        return Resultado(ok=False, linhas=0, avisos=[], erro=aviso)
+    try:
+        bruto = cotahist_b3.historico(ticker, anos=2)
+    except Exception as exc:  # noqa: BLE001
+        return Resultado(
+            ok=False,
+            linhas=0,
+            avisos=[],
+            erro=f"{aviso}; COTAHIST: {type(exc).__name__}: {exc}",
+        )
+    if bruto is None or bruto.empty:
+        return Resultado(ok=False, linhas=0, avisos=[], erro=aviso)
+    limpo, avisos = validar_cotacoes(bruto)
+    if limpo.empty:
+        return Resultado(ok=False, linhas=0, avisos=avis, erro=aviso)
+    limpo.attrs["avisos"] = [aviso] + avisos
+    return limpo
+
+
 def historico(ticker: str, periodo: str = config.PERIODO_PADRAO) -> pd.DataFrame | Resultado:
     """Histórico diário de cotações, já validado.
 
@@ -69,10 +111,23 @@ def historico(ticker: str, periodo: str = config.PERIODO_PADRAO) -> pd.DataFrame
     try:
         bruto = com_retry(baixar)
     except Exception as exc:  # noqa: BLE001
+        fallback = _cotacoes_cotahist(
+            ticker,
+            f"Yahoo falhou ({type(exc).__name__}: {exc}); usando COTAHIST da B3",
+        )
+        if isinstance(fallback, pd.DataFrame):
+            return fallback
         return _falha(ticker, "historico", exc)
 
     if bruto is None or len(bruto) == 0:
-        return _falha(ticker, "historico", RuntimeError("Yahoo não devolveu cotações"))
+        exc = RuntimeError("Yahoo não devolveu cotações")
+        fallback = _cotacoes_cotahist(
+            ticker,
+            f"Yahoo falhou ({type(exc).__name__}: {exc}); usando COTAHIST da B3",
+        )
+        if isinstance(fallback, pd.DataFrame):
+            return fallback
+        return _falha(ticker, "historico", exc)
 
     registros: list[dict[str, Any]] = []
     for indice, linha in bruto.iterrows():
@@ -99,6 +154,24 @@ def historico(ticker: str, periodo: str = config.PERIODO_PADRAO) -> pd.DataFrame
         )
 
     limpo.attrs["avisos"] = avisos
+    if _barra_atrasada(limpo) and _TICKER_B3.match(ticker):
+        try:
+            extra = cotahist_b3.historico(ticker, anos=2)
+        except Exception:  # noqa: BLE001 - fallback opcional
+            extra = None
+        if extra is not None and not extra.empty:
+            ultima = str(limpo.iloc[-1]["data"])[:10]
+            extra = extra[extra["data"].astype(str) > ultima]
+            if not extra.empty:
+                combinado = pd.concat([limpo, extra], ignore_index=True)
+                limpo_combinado, avisos_extra = validar_cotacoes(combinado)
+                if not limpo_combinado.empty:
+                    limpo = limpo_combinado
+                    limpo.attrs["avisos"] = (
+                        avisos
+                        + [f"{len(extra)} barra(s) do COTAHIST completaram o histórico"]
+                        + avisos_extra
+                    )
     return limpo
 
 

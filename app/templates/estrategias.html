@@ -5,6 +5,24 @@
 <h1>Estratégias</h1>
 <p class="ajuda">Parâmetros em modo leitura: versão, pesos e filtros usados na geração dos rankings.</p>
 
+{% if aviso %}
+  <p class="aviso" role="status">{{ aviso }}</p>
+{% endif %}
+
+<section class="bloco" aria-labelledby="piso-liquidez">
+  <h2 id="piso-liquidez">Piso de liquidez</h2>
+  <form method="post" action="/estrategias/liquidez" class="filtros">
+    <div class="campo">
+      <label for="liquidez_min">Piso de liquidez das ações (R$/dia)</label>
+      <input id="liquidez_min" name="liquidez_min" type="number" min="0" step="1000" value="{{ liquidez_min|int }}">
+    </div>
+    <div class="acoes">
+      <button type="submit">Salvar</button>
+    </div>
+  </form>
+  <p class="ajuda">Ações e BDRs com liquidez diária abaixo deste piso ficam fora das estratégias de ações (Magic Formula, Graham, Bazin e P/L × ROE) na próxima geração dos rankings.</p>
+</section>
+
 {% for secao in secoes %}
   <section class="bloco" aria-labelledby="estrategia-{{ loop.index }}">
     <h2 id="estrategia-{{ loop.index }}">{{ secao.nome }}</h2>

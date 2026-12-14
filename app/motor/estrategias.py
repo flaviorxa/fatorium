@@ -230,6 +230,38 @@ def _texto_liquidez(valor: float, minimo: float) -> str:
     return f"{texto} (mínimo {_brl_diario(minimo)}/dia)"
 
 
+def _liquidez_insuficiente(ativo: dict[str, Any], config: dict[str, Any]) -> tuple[float, float] | None:
+    classe = ativo.get("classe")
+    if classe == "bdr":
+        cfg = config.get("bdr") if isinstance(config.get("bdr"), dict) else {}
+    else:
+        cfg = config.get("acoes") if isinstance(config.get("acoes"), dict) else {}
+    minimo = _num(cfg.get("liquidez_min"))
+    if minimo is None or minimo <= 0:
+        return None
+    liquidez = _valor(ativo, "liquidez_diaria_brl", "liquidez_2meses")
+    if liquidez is None or liquidez >= minimo:
+        return None
+    return liquidez, minimo
+
+
+def _fora_por_liquidez(ativo: dict[str, Any], config: dict[str, Any]) -> dict[str, Any] | None:
+    dados = _liquidez_insuficiente(ativo, config)
+    if dados is None:
+        return None
+    liquidez, minimo = dados
+    return _resultado(
+        elegivel=False,
+        pontuacao=None,
+        aprovados=[],
+        reprovados=["liquidez"],
+        indisponiveis=[],
+        motivos={"liquidez": _texto_liquidez(liquidez, minimo)},
+        ativo=ativo,
+        dados={"liquidez_diaria_brl": liquidez, "liquidez_min": minimo},
+    )
+
+
 def _media_ponderada(
     notas: dict[str, float | None], pesos: dict[str, float]
 ) -> tuple[float | None, float]:
@@ -265,6 +297,10 @@ def magic_formula(ativo: dict[str, Any], config: dict[str, Any]) -> dict[str, An
             },
             ativo=ativo,
         )
+
+    liquidez = _fora_por_liquidez(ativo, config)
+    if liquidez is not None:
+        return liquidez
 
     ebit = _valor(ativo, "ebit_12m", "ebit")
     ev = _valor(ativo, "valor_firma", "ev", "enterprise_value")
@@ -560,6 +596,10 @@ def pl_roe(ativo: dict[str, Any], config: dict[str, Any]) -> dict[str, Any]:
     em ``dados``, como a métrica de bolso que o usuário conhece.
     """
 
+    liquidez = _fora_por_liquidez(ativo, config)
+    if liquidez is not None:
+        return liquidez
+
     pl = _valor(ativo, "pl")
     roe = _valor(ativo, "roe")
     lpa = _valor(ativo, "lpa")
@@ -649,6 +689,10 @@ def pl_roe(ativo: dict[str, Any], config: dict[str, Any]) -> dict[str, Any]:
 
 def graham(ativo: dict[str, Any], config: dict[str, Any]) -> dict[str, Any]:
     """Filtro de Graham, com valor intrínseco apenas como estimativa separada."""
+
+    fora_liquidez = _fora_por_liquidez(ativo, config)
+    if fora_liquidez is not None:
+        return fora_liquidez
 
     cfg = config.get("graham", {})
     pl_max = _num(cfg.get("pl_max")) or 15.0
@@ -780,7 +824,20 @@ def graham(ativo: dict[str, Any], config: dict[str, Any]) -> dict[str, Any]:
     )
 
 
-def _dividendos_anuais(ativo: dict[str, Any]) -> list[tuple[int, float]]:
+def _parse_data_iso(valor: Any) -> date | None:
+    if valor is None:
+        return None
+    if type(valor) is date:
+        return valor
+    try:
+        return date.fromisoformat(str(valor)[:10])
+    except ValueError:
+        return None
+
+
+def _dividendos_anuais(
+    ativo: dict[str, Any], periodo_anos: int = 5
+) -> list[tuple[int, float]]:
     direto = ativo.get("dividendos_por_ano")
     if isinstance(direto, dict):
         anuais: list[tuple[int, float]] = []
@@ -800,22 +857,41 @@ def _dividendos_anuais(ativo: dict[str, Any]) -> list[tuple[int, float]]:
 
     nro_acoes = _valor(ativo, "nro_acoes")
     por_acao = bool(ativo.get("proventos_ja_por_acao"))
-    por_ano: dict[int, float] = {}
+    registros: list[tuple[date, float]] = []
     for item in historico:
         if not isinstance(item, dict):
             continue
         valor = _num(item.get("valor"))
-        data = item.get("data_ex") or item.get("data")
-        if valor is None or data is None:
-            continue
-        try:
-            ano = int(str(data)[:4])
-        except (TypeError, ValueError):
+        data_ex = _parse_data_iso(item.get("data_ex") or item.get("data"))
+        if valor is None or data_ex is None:
             continue
         if not por_acao and nro_acoes is not None and nro_acoes > 0:
             valor = valor / nro_acoes
-        por_ano[ano] = por_ano.get(ano, 0.0) + valor
-    return sorted(por_ano.items())
+        registros.append((data_ex, valor))
+
+    if not registros:
+        return []
+
+    referencia = None
+    for chave in ("data_referencia", "data_cotacao", "data_ref"):
+        referencia = _parse_data_iso(ativo.get(chave))
+        if referencia is not None:
+            break
+    if referencia is None:
+        referencia = max((data_ex for data_ex, _ in registros), default=date.today())
+
+    n_blocos = int(periodo_anos)
+    if n_blocos <= 0:
+        return []
+
+    blocos: list[tuple[int, float]] = []
+    for i in range(n_blocos - 1, -1, -1):
+        fim = referencia - timedelta(days=365 * i)
+        inicio = fim - timedelta(days=365)
+        soma = sum(valor for data_ex, valor in registros if inicio < data_ex <= fim)
+        if soma > 0:
+            blocos.append((fim.year, soma))
+    return blocos
 
 
 def dividendos_medios_por_acao(
@@ -830,7 +906,7 @@ def dividendos_medios_por_acao(
     if direto is not None:
         return direto, anos_declarado_int
 
-    anuais = _dividendos_anuais(ativo)
+    anuais = _dividendos_anuais(ativo, periodo_anos)
     if anuais:
         selecionados = anuais[-int(periodo_anos) :] if periodo_anos > 0 else anuais
         media = _media([valor for _, valor in selecionados])
@@ -856,7 +932,7 @@ def dividendos_anuais_mediana(
     média. O segundo valor é a quantidade de anos com provento considerada.
     """
 
-    anuais = _dividendos_anuais(ativo)
+    anuais = _dividendos_anuais(ativo, periodo_anos)
     if anuais:
         selecionados = anuais[-int(periodo_anos) :] if periodo_anos > 0 else anuais
         com_provento = [(ano, valor) for ano, valor in selecionados if valor > 0]
@@ -885,6 +961,10 @@ def dividendos_anuais_mediana(
 
 def bazin(ativo: dict[str, Any], config: dict[str, Any]) -> dict[str, Any]:
     """Preço-teto de Bazin: dividendos médios por ação / taxa exigida."""
+
+    liquidez = _fora_por_liquidez(ativo, config)
+    if liquidez is not None:
+        return liquidez
 
     cfg = config.get("bazin", {})
     taxa = _num(cfg.get("taxa_exigida"))
@@ -972,7 +1052,7 @@ def bazin(ativo: dict[str, Any], config: dict[str, Any]) -> dict[str, Any]:
         if itens:
             ultimo_provento = itens[-1][1]
     if ultimo_provento is None:
-        anuais = _dividendos_anuais(ativo)
+        anuais = _dividendos_anuais(ativo, periodo)
         if anuais:
             ultimo_provento = anuais[-1][1]
 
@@ -1043,7 +1123,7 @@ def _crescimento_proventos(ativo: dict[str, Any]) -> float | None:
     )
     if direto is not None:
         return direto
-    anuais = _dividendos_anuais(ativo)
+    anuais = _dividendos_anuais(ativo, 5)
     if len(anuais) >= 2:
         primeiro = anuais[0][1]
         ultimo = anuais[-1][1]

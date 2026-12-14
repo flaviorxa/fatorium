@@ -23,6 +23,23 @@
   </div>
 </section>
 
+<section aria-labelledby="universos-prontos">
+  <h2 id="universos-prontos">Universos prontos</h2>
+  <p class="ajuda">Substitui a lista atual pelos ativos do universo escolhido (a lista anterior é salva em backup) e inicia a coleta dos ativos novos.</p>
+  <div class="acoes">
+    <form method="post" action="/universo/preset" class="acao-linha"
+          data-confirmar="Substituir a lista atual por Carteira IBOV?">
+      <input type="hidden" name="preset" value="ibov">
+      <button type="submit">Carteira IBOV</button>
+    </form>
+    <form method="post" action="/universo/preset" class="acao-linha"
+          data-confirmar="Substituir a lista atual por B3 > R$ 1M/dia?">
+      <input type="hidden" name="preset" value="b3_liquidez">
+      <button type="submit">B3 > R$ 1M/dia</button>
+    </form>
+  </div>
+</section>
+
 <section aria-labelledby="incluir-ativo">
   <h2 id="incluir-ativo">Incluir ativo</h2>
   <p class="ajuda">

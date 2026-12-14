@@ -18,6 +18,14 @@ sem serviço pago.
   regularidade de proventos 24m, técnicos (médias, RSI, bandas) e Trend Template.
 - **Rankings** por estratégia (dividendos, valor, qualidade, FIIs, LTM), screening com filtros,
   comparação lado a lado, backtest sem look-ahead e alertas de mudança de ranking.
+- **Consolidado em 3 modos**: Clássico, Equilibrado (percentis com cobertura relativa ao setor,
+  sem bloquear bancos e seguradoras) e Personalizado (lista escolhida na URL compartilhável),
+  com deduplicação por emissor, piso de liquidez configurável e dividendos em blocos móveis de
+  365 dias. Inclui calculadora de rebalanceamento para um aporte.
+- **Backtest configurável**: execução em T+1 open, teto de staleness de fundamentos,
+  deduplicação por emissor, trilhas multi-start e modo Equilibrado; cotações com fallback no
+  COTAHIST da B3 quando o Yahoo falha ou atrasa.
+- **Universos prontos** em `/universo`: Carteira IBOV e B3 > R$ 1M/dia, com um clique.
 - **Opções da B3** (COTAHIST, fechamento do pregão): cadeia com IV, calculadora Black-Scholes com
   gregas ancorada na série real, rolagem de posição, smile/mapa de volatilidade, carteira de
   posições com P&L/delta/theta e alertas de vencimento e de IV fora da realizada.

@@ -34,7 +34,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from app import agenda, alertas, config, db, manutencao, posicoes, universo
-from app.fontes import cvm, etfs_b3, msn
+from app.fontes import b3_indices, cotahist_b3, cvm, etfs_b3, msn
 from app.motor import (
     backtest,
     consolidado,
@@ -1502,13 +1502,91 @@ def pagina_rankings(request: Request) -> HTMLResponse:
     )
 
 
+def _aporte(valor: Any) -> float | None:
+    if valor in (None, ""):
+        return None
+    texto = str(valor).strip().replace("R$", "").replace(" ", "")
+    if "," in texto:
+        texto = texto.replace(".", "").replace(",", ".")
+    elif texto.count(".") == 1 and len(texto.rsplit(".", 1)[1]) == 3:
+        texto = texto.replace(".", "")
+    try:
+        numero = float(texto)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(numero) or numero <= 0:
+        return None
+    return numero
+
+
 @app.get("/rankings/consolidado", response_class=HTMLResponse)
 def pagina_ranking_consolidado(request: Request) -> HTMLResponse:
-    min_listas = _min_listas(request.query_params.get("min_listas"))
-    classe = request.query_params.get("classe") or None
-    itens = _consolidado(min_listas, classe)
+    params = request.query_params
+    modo = params.get("modo") or "classico"
+    if modo not in {"classico", "equilibrado", "personalizado"}:
+        modo = "classico"
+    min_listas = _min_listas(params.get("min_listas"))
+    classe = params.get("classe") or None
+    listas_disponiveis = consolidado.listas_consideradas()
+    trend = params.get("trend") in {"1", "on", "true"}
+
+    if modo == "equilibrado":
+        valores_dedup = params.getlist("dedup")
+        if not valores_dedup:
+            dedup = True
+        elif any(valor in {"1", "on", "true"} for valor in valores_dedup):
+            dedup = True
+        else:
+            dedup = all(
+                valor not in {"0", "false", "nao"} for valor in valores_dedup
+            )
+    else:
+        dedup = params.get("dedup") in {"1", "on", "true"}
+
+    if modo == "personalizado":
+        if "listas" in params or "listas_presente" in params:
+            selecionadas: list[str] = []
+            for valor in params.getlist("listas"):
+                for parte in valor.split(","):
+                    limpa = parte.strip()
+                    if (
+                        limpa
+                        and limpa in listas_disponiveis
+                        and limpa not in selecionadas
+                    ):
+                        selecionadas.append(limpa)
+        else:
+            selecionadas = list(listas_disponiveis)
+    else:
+        selecionadas = []
+
+    if modo == "classico":
+        itens = _consolidado(min_listas, classe)
+    elif modo == "equilibrado":
+        itens = consolidado.consolidar_equilibrado(
+            {"min_listas": min_listas, "trend": trend, "dedup": dedup}
+        )
+        if classe:
+            itens = [item for item in itens if item.get("classe") == classe]
+    else:
+        itens = consolidado.consolidar_personalizado(
+            {"listas": selecionadas, "dedup": dedup}
+        )
+        if classe:
+            itens = [item for item in itens if item.get("classe") == classe]
+
     for item in itens:
         item["onde_aparece"] = _onde_aparece(item)
+
+    hoje = date.today()
+    for item in itens:
+        item["dias_ref"] = consolidado.dias_desde_data_ref(item, hoje)
+        item["defasado"] = item["dias_ref"] is not None and item["dias_ref"] > 210
+    aporte = _aporte(params.get("aporte"))
+    rebalanceamento = (
+        consolidado.sugerir_rebalanceamento_top10(itens, aporte) if aporte else None
+    )
+
     return templates.TemplateResponse(
         request=request,
         name="consolidado.html",
@@ -1524,6 +1602,17 @@ def pagina_ranking_consolidado(request: Request) -> HTMLResponse:
             classe=classe,
             opcoes_classes=consultas.CLASSES,
             gerado_em=datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
+            modo=modo,
+            trend=trend,
+            dedup=dedup,
+            listas_disponiveis=[
+                {"chave": e, "nome": consultas.nome_curto_estrategia(e)}
+                for e in listas_disponiveis
+            ],
+            listas_selecionadas=selecionadas,
+            cobertura_min=60,
+            aporte=aporte,
+            rebalanceamento=rebalanceamento,
         ),
     )
 
@@ -1705,6 +1794,11 @@ def pagina_screening(request: Request) -> HTMLResponse:
 
 
 CLASSES_UNIVERSO = ("acao_b3", "bdr", "etf", "fii", "cripto")
+
+PRESETS_UNIVERSO = {
+    "ibov": ("Carteira IBOV", "acao_b3"),
+    "b3_liquidez": ("B3 > R$ 1M/dia", "acao_b3"),
+}
 
 
 def _redirecionar_universo(aviso: str) -> RedirectResponse:
@@ -1893,6 +1987,51 @@ async def reincluir_no_universo(request: Request) -> RedirectResponse:
 
     db.marcar_ativo(resultado["ticker"], True)
     return _redirecionar_universo(f"{resultado['ticker']} reincluído na lista")
+
+
+@app.post("/universo/preset")
+async def universo_do_preset(
+    request: Request, background: BackgroundTasks
+) -> RedirectResponse:
+    form = await request.form()
+    preset = str(form.get("preset") or "").strip()
+    if preset not in PRESETS_UNIVERSO:
+        return _redirecionar_universo("Universo pronto desconhecido")
+    rotulo, classe = PRESETS_UNIVERSO[preset]
+    antigos = set(universo.ler())
+    try:
+        if preset == "ibov":
+            tickers = b3_indices.ibovespa()
+        else:
+            tickers = cotahist_b3.liquidez_diaria_minima()
+    except Exception as exc:
+        return _redirecionar_universo(
+            f"Falha ao carregar {rotulo}: {type(exc).__name__}: {exc}"
+        )
+    mapa = {str(t).strip().upper(): classe for t in tickers if str(t).strip()}
+    if not mapa:
+        return _redirecionar_universo(f"{rotulo} veio vazio")
+    try:
+        resultado = universo.substituir(mapa, motivo=f"universo pronto: {rotulo}")
+    except (ValueError, OSError, FileNotFoundError) as exc:
+        return _redirecionar_universo(str(exc))
+    for ticker in mapa:
+        db.upsert_ativo(ticker, classe=classe)
+        db.marcar_ativo(ticker, True)
+    for ticker in antigos - set(mapa):
+        db.marcar_ativo(ticker, False)
+    novos = [t for t in sorted(mapa) if t not in antigos]
+    aviso = f"Universo substituído por {rotulo}: {resultado['total']} ativo(s)"
+    if novos:
+        id_coleta = db.abrir_coleta_ou_recusar("universo")
+        if id_coleta is None:
+            aviso += "; coleta dos novos ficou para depois (coleta em andamento)"
+        else:
+            background.add_task(
+                _executar_coleta, id_coleta, novos, config.PERIODO_PADRAO
+            )
+            aviso += f"; coleta de {len(novos)} novo(s) iniciada"
+    return _redirecionar_universo(aviso)
 
 
 @app.post("/api/opcoes/bs")
@@ -3540,11 +3679,31 @@ def pagina_estrategias(request: Request) -> HTMLResponse:
                 "linhas": _achatar_config(configuracao),
             }
         )
+    liquidez_min = rankings.configuracao_vigente()["acoes"]["liquidez_min"]
     return templates.TemplateResponse(
         request=request,
         name="estrategias.html",
-        context=_contexto(request, secoes=secoes),
+        context=_contexto(
+            request,
+            secoes=secoes,
+            liquidez_min=liquidez_min,
+            aviso=request.query_params.get("aviso"),
+        ),
     )
+
+
+@app.post("/estrategias/liquidez")
+async def salvar_liquidez(request: Request) -> RedirectResponse:
+    form = await request.form()
+    bruto = str(form.get("liquidez_min") or "").strip().replace(".", "").replace(",", ".")
+    try:
+        valor = float(bruto)
+    except ValueError:
+        valor = -1.0
+    if valor < 0 or not math.isfinite(valor):
+        return RedirectResponse(url="/estrategias?aviso=Piso+de+liquidez+invalido", status_code=303)
+    db.gravar_configuracao("acoes_liquidez_min", valor)
+    return RedirectResponse(url="/estrategias?aviso=Piso+de+liquidez+salvo", status_code=303)
 
 
 @app.get("/fontes", response_class=HTMLResponse)

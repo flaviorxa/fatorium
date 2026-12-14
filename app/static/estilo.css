@@ -433,6 +433,19 @@ tbody tr:hover {
   border-radius: 0 6px 6px 0;
 }
 
+.badge-defasagem {
+  display: inline-block;
+  margin-left: 0.35rem;
+  padding: 0 0.35rem;
+  border: 1px solid var(--aviso-borda);
+  border-radius: 4px;
+  color: var(--aviso-borda);
+  font-size: 0.72rem;
+  line-height: 1.35;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
 .lista-alertas {
   list-style: none;
   padding: 0;

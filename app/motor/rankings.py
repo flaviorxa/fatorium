@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
@@ -57,6 +58,19 @@ def estrategias_ativas() -> tuple[str, ...]:
     """Estratégias exibidas nas listagens, na ordem canônica."""
 
     return ORDEM
+
+
+def configuracao_vigente() -> dict[str, Any]:
+    config = copy.deepcopy(estrategias.CONFIG_PADRAO)
+    liquidez = db.ler_configuracao("acoes_liquidez_min")
+    if liquidez is not None:
+        try:
+            valor = float(liquidez)
+        except (TypeError, ValueError):
+            valor = -1.0
+        if valor >= 0:
+            config.setdefault("acoes", {})["liquidez_min"] = valor
+    return config
 
 
 def _agora() -> str:
@@ -201,6 +215,8 @@ def _carregar_base() -> list[dict[str, Any]]:
             if preco is None:
                 preco = _numero(campos.get("preco"))
 
+            data_ref = referencia or (df.iloc[-1]["data"] if not df.empty else None)
+            data_referencia = str(df.iloc[-1]["data"])[:10] if not df.empty else data_ref
             base: dict[str, Any] = {
                 **campos,
                 **regularidade_proventos_24m(proventos),
@@ -213,7 +229,8 @@ def _carregar_base() -> list[dict[str, Any]]:
                 "preco": preco,
                 "variacao_pct": variacao,
                 "liquidez_diaria_brl": liquidez_diaria_brl,
-                "data_ref": referencia or (df.iloc[-1]["data"] if not df.empty else None),
+                "data_ref": data_ref,
+                "data_referencia": data_referencia,
                 "proventos": proventos,
                 "proventos_ja_por_acao": True,
                 "cotacoes_df": df,
@@ -274,6 +291,7 @@ def _item(base: dict[str, Any], resultado: dict[str, Any], estrategia: str) -> d
         "nome": base.get("nome"),
         "classe": base.get("classe"),
         "setor": base.get("setor"),
+        "cnpj": base.get("cnpj"),
         "preco": base.get("preco"),
         "variacao_pct": base.get("variacao_pct"),
         "indicadores": _principais(base, estrategia, resultado.get("dados")),
@@ -365,6 +383,7 @@ SEMANTICA_PONTUACAO = {
     "fiis_ltm": "retorno total 12m (maior é melhor)",
     "etfs": "maior é melhor",
     "consolidado": "média dos percentis de posição × 100, maior é melhor",
+    "consolidado_equilibrado": "média dos percentis de posição × 100 com cobertura setorial, maior é melhor",
 }
 
 DESEMPATE = {
@@ -383,6 +402,7 @@ DESEMPATE = {
     "fiis_ltm": "dy maior e, por último, ticker",
     "etfs": "liquidez maior e, por último, ticker",
     "consolidado": "listas desc, pontuação desc e, por último, ticker",
+    "consolidado_equilibrado": "pontuação desc, cobertura desc, listas desc e, por último, ticker",
 }
 
 
@@ -689,7 +709,7 @@ def gerar_rankings() -> dict[str, dict[str, list[dict[str, Any]]]]:
     """
 
     bases = _carregar_base()
-    config = estrategias.CONFIG_PADRAO
+    config = configuracao_vigente()
     resultados: dict[str, list[dict[str, Any]]] = {nome: [] for nome in ORDEM}
 
     for base in bases:
@@ -856,6 +876,16 @@ def gerar_rankings() -> dict[str, dict[str, list[dict[str, Any]]]]:
         itens_consolidado,
         [],
         dict(consolidado.CONFIG_PADRAO),
+    )
+
+    itens_equilibrado = []
+    for posicao, item in enumerate(consolidado.consolidar_equilibrado(), start=1):
+        itens_equilibrado.append({**item, "posicao": posicao})
+    _persistir(
+        "consolidado_equilibrado",
+        itens_equilibrado,
+        [],
+        {"min_listas": 3, "cobertura_min": 0.60, "trend": False, "dedup": True},
     )
 
     return finais

@@ -7,7 +7,7 @@ import pytest
 
 from app import config, db
 from app.motor import indicadores as ind
-from app.motor import rankings
+from app.motor import estrategias, rankings
 
 
 def _usar_banco_temporario(monkeypatch, tmp_path):
@@ -800,3 +800,15 @@ def test_dividendos_projetados_ordena_por_dy_projetado(monkeypatch, tmp_path):
     assert dados["itens"][0]["dados"]["dy_projetado"] == pytest.approx(10.0)
     assert dados["itens"][0]["dados"]["projecao_ano"] == 2027
     assert dados["itens"][0]["dados"]["preco_teto_projetado"] == pytest.approx(4.0 / 0.06)
+
+
+def test_configuracao_vigente_le_liquidez_do_banco_sem_mutar_padrao(
+    monkeypatch, tmp_path
+):
+    _usar_banco_temporario(monkeypatch, tmp_path)
+    db.gravar_configuracao("acoes_liquidez_min", 1_000_000)
+
+    vigente = rankings.configuracao_vigente()
+
+    assert vigente["acoes"]["liquidez_min"] == 1_000_000.0
+    assert estrategias.CONFIG_PADRAO["acoes"]["liquidez_min"] == 200_000.0

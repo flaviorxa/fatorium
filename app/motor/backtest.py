@@ -18,6 +18,7 @@ Limitações estruturais desta base (também devolvidas em ``limitacoes``):
 
 from __future__ import annotations
 
+import calendar
 import math
 import statistics
 from datetime import date, datetime, timedelta
@@ -33,6 +34,8 @@ from app.motor.rankings import classes_da_estrategia
 
 ESTRATEGIAS_FUNDAMENTALISTAS = {
     "magic_formula",
+    "earnings_yield",
+    "pl_roe",
     "graham",
     "bazin",
     "dividendos",
@@ -40,6 +43,17 @@ ESTRATEGIAS_FUNDAMENTALISTAS = {
     "qualidade_crescimento",
 }
 ESTRATEGIAS_PRECO = {"trend_template", "forca_relativa"}
+ESTRATEGIAS_CONSOLIDADO = (
+    "magic_formula",
+    "earnings_yield",
+    "pl_roe",
+    "graham",
+    "bazin",
+    "dividendos",
+    "qualidade",
+    "trend_template",
+)
+LISTAS_FINANCEIRAS_CONSOLIDADO = {"pl_roe", "bazin", "dividendos"}
 ALIASES = {
     "qualidade_crescimento": "qualidade",
     "trend": "trend_template",
@@ -420,6 +434,7 @@ def ativo_as_of(
         "setor": ativo.get("setor") or campos.get("segmento_cvm"),
         "preco": preco,
         "data_ref": referencia.isoformat() if referencia else None,
+        "data_referencia": quando.isoformat(),
         "proventos": [
             {"data_ex": quando_ex.isoformat(), "valor": valor}
             for quando_ex, valor in proventos
@@ -485,12 +500,15 @@ def _selecionar(
     benchmark_series: pd.Series | None,
     config: dict[str, Any],
     top_n: int,
+    deduplicar_emissores: bool = False,
+    max_staleness_dias: int | None = None,
 ) -> tuple[list[str], dict[str, int]]:
     quando_data = pd.Timestamp(quando).date()
     fundamentalista = estrategia in ESTRATEGIAS_FUNDAMENTALISTAS
     exige_foto = estrategia not in ESTRATEGIAS_PRECO
     permitidas = classes_da_estrategia(estrategia)
     candidatos: list[tuple[Any, ...]] = []
+    emissores: dict[str, str] = {}
     falhas: dict[str, int] = {}
 
     def falhar(motivo: str) -> None:
@@ -518,6 +536,15 @@ def _selecionar(
             falhar("sem foto de fundamentos")
             continue
 
+        if fundamentalista and max_staleness_dias is not None and base.get("data_ref"):
+            try:
+                ref_data = date.fromisoformat(str(base["data_ref"])[:10])
+            except ValueError:
+                ref_data = None
+            if ref_data is not None and (quando_data - ref_data).days > max_staleness_dias:
+                falhar("fundamentos desatualizados")
+                continue
+
         classe = base.get("classe")
         permitida = classe in permitidas
         if (
@@ -530,6 +557,10 @@ def _selecionar(
         if not permitida:
             falhar("classe fora da estratégia")
             continue
+
+        cnpj = base.get("cnpj")
+        digitos = "".join(ch for ch in str(cnpj) if ch.isdigit()) if cnpj else ""
+        emissores[ticker] = digitos or ticker[:4].upper()
 
         if fundamentalista:
             faltas = _motivos_essenciais(estrategia, base)
@@ -566,6 +597,13 @@ def _selecionar(
                         _num(dados.get("return_on_capital")) or 0.0,
                     )
                 )
+            elif estrategia == "pl_roe":
+                pl_val = _num(dados.get("pl"))
+                roe_val = _num(dados.get("roe"))
+                if pl_val is None or roe_val is None:
+                    falhar("sem P/L ou ROE")
+                    continue
+                candidatos.append(("pl_roe", ticker, pl_val, roe_val))
             else:
                 if pontuacao is None:
                     falhar("sem pontuação")
@@ -632,6 +670,21 @@ def _selecionar(
     if not candidatos:
         return [], falhas
 
+    def limitar(lista: list[str]) -> list[str]:
+        if not deduplicar_emissores:
+            return lista[:top_n]
+        vistos: set[str] = set()
+        saida: list[str] = []
+        for ticker in lista:
+            chave = emissores.get(ticker, ticker[:4].upper())
+            if chave in vistos:
+                continue
+            vistos.add(chave)
+            saida.append(ticker)
+            if len(saida) >= top_n:
+                break
+        return saida
+
     if estrategia == "magic_formula":
         ordenados_ey = sorted(candidatos, key=lambda item: (-item[2], -item[3]))
         postos: dict[str, dict[str, int]] = {}
@@ -647,11 +700,28 @@ def _selecionar(
                 item[1],
             )
         )
-        return [item[1] for item in candidatos[:top_n]], falhas
+        return limitar([item[1] for item in candidatos]), falhas
+
+    if estrategia == "pl_roe":
+        ordenados_pl = sorted(candidatos, key=lambda item: (item[2], -item[3], item[1]))
+        postos: dict[str, dict[str, int]] = {}
+        for indice, item in enumerate(ordenados_pl, start=1):
+            postos.setdefault(item[1], {})["pl"] = indice
+        ordenados_roe = sorted(candidatos, key=lambda item: (-item[3], item[2], item[1]))
+        for indice, item in enumerate(ordenados_roe, start=1):
+            postos.setdefault(item[1], {})["roe"] = indice
+        candidatos.sort(
+            key=lambda item: (
+                postos[item[1]]["pl"] + postos[item[1]]["roe"],
+                -item[3],
+                item[1],
+            )
+        )
+        return limitar([item[1] for item in candidatos]), falhas
 
     if estrategia == "trend_template":
         candidatos.sort(key=lambda item: (-item[2], -item[3], item[4], item[1]))
-        return [item[1] for item in candidatos[:top_n]], falhas
+        return limitar([item[1] for item in candidatos]), falhas
 
     if estrategia in {"graham", "bazin", "dividendos", "qualidade"}:
         # Maior pontuação primeiro; o critério de desempate é específico.
@@ -671,10 +741,104 @@ def _selecionar(
                     item[1],
                 )
             )
-        return [item[1] for item in candidatos[:top_n]], falhas
+        return limitar([item[1] for item in candidatos]), falhas
 
     candidatos.sort(key=lambda item: (-item[2], item[1]))
-    return [item[1] for item in candidatos[:top_n]], falhas
+    return limitar([item[1] for item in candidatos]), falhas
+
+
+def _selecionar_equilibrado(
+    quando: Any,
+    tickers: list[str],
+    cotacoes: dict[str, pd.DataFrame],
+    ativos: dict[str, dict[str, Any]],
+    fundamentos: dict[str, dict[date, dict[str, Any]]],
+    proventos: dict[str, list[tuple[date, float]]],
+    benchmark_series: pd.Series | None,
+    config: dict[str, Any],
+    top_n: int,
+    *,
+    min_listas: int = 3,
+    cobertura_min: float = 0.60,
+    incluir_trend: bool = False,
+    deduplicar_emissores: bool = True,
+    max_staleness_dias: int | None = None,
+) -> tuple[list[str], dict[str, int]]:
+    # ponytail: reavalia todas as listas a cada rebalanceamento; cachear por data se o backtest ficar lento em universo grande.
+    listas = [
+        estrategia
+        for estrategia in ESTRATEGIAS_CONSOLIDADO
+        if incluir_trend or estrategia != "trend_template"
+    ]
+
+    percentis: dict[str, dict[str, float]] = {}
+    for estrategia in listas:
+        ordenados, _ = _selecionar(
+            estrategia,
+            quando,
+            tickers,
+            cotacoes,
+            ativos,
+            fundamentos,
+            proventos,
+            benchmark_series,
+            config,
+            10**6,
+            deduplicar_emissores=False,
+            max_staleness_dias=max_staleness_dias,
+        )
+        total = len(ordenados)
+        if not total:
+            continue
+        for pos, ticker in enumerate(ordenados, 1):
+            percentis.setdefault(ticker, {})[estrategia] = (total - pos + 1) / total
+
+    ranqueados: list[tuple[str, float, float, float, int]] = []
+    for ticker, por_lista in percentis.items():
+        info = ativos.get(ticker) or {}
+        classe = info.get("classe")
+        classe_ref = "acao_b3" if classe == "bdr" else classe
+        aplicaveis = [
+            estrategia
+            for estrategia in listas
+            if classe_ref in classes_da_estrategia(estrategia)
+        ]
+        financeiro = estrategias._setor_financeiro(
+            {"setor": info.get("setor")},
+            config,
+        )
+        if financeiro:
+            aplicaveis = [
+                estrategia
+                for estrategia in aplicaveis
+                if estrategia in LISTAS_FINANCEIRAS_CONSOLIDADO
+                or (estrategia == "trend_template" and incluir_trend)
+            ]
+        n_aplicaveis = len(aplicaveis)
+        n_listas = len(por_lista)
+        if n_aplicaveis == 0 or n_listas < min_listas:
+            continue
+        cobertura = n_listas / n_aplicaveis
+        if cobertura < cobertura_min:
+            continue
+        pontuacao = 100 * sum(por_lista.values()) / n_listas
+        ranqueados.append((ticker, pontuacao, min(1.0, cobertura), cobertura, n_listas))
+
+    ranqueados.sort(key=lambda item: (-item[1], -item[2], -item[4], item[0]))
+
+    if deduplicar_emissores:
+        vistos: set[str] = set()
+        saida: list[str] = []
+        for item in ranqueados:
+            ticker = item[0]
+            chave = ticker[:4].upper()
+            if chave in vistos:
+                continue
+            vistos.add(chave)
+            saida.append(ticker)
+        return saida[:top_n], {}
+
+    return [item[0] for item in ranqueados][:top_n], {}
 
 
 def _calendario(cotacoes: dict[str, pd.DataFrame]) -> list[pd.Timestamp]:
@@ -785,12 +949,20 @@ def simular(
     custo_bps: float = 10,
     top_n: int = 10,
     config: dict | None = None,
+    execucao: str = "close",
+    max_staleness_dias: int | None = None,
+    deduplicar_emissores: bool = False,
+    incluir_trend: bool = False,
 ) -> dict[str, Any]:
     """Simula uma carteira com dados disponíveis até cada data de decisão."""
 
     nome = _normalizar_estrategia(estrategia)
-    if nome not in ESTRATEGIAS_FUNDAMENTALISTAS | ESTRATEGIAS_PRECO:
+    eh_equilibrado = nome == "equilibrado"
+    if not eh_equilibrado and nome not in ESTRATEGIAS_FUNDAMENTALISTAS | ESTRATEGIAS_PRECO:
         raise ValueError(f"estratégia desconhecida para backtest: {estrategia}")
+
+    if execucao not in {"close", "t1_open"}:
+        raise ValueError(f"execução inválida para backtest: {execucao}")
 
     inicio = _data(inicio)
     fim = _data(fim)
@@ -822,9 +994,17 @@ def simular(
         "proventos entram como retorno na data ex, sem reinvestimento "
         "fracionário nem tributação: é uma aproximação."
     )
+    if execucao == "t1_open":
+        limitacoes.append(
+            "execução em T+1 open: a compra/venda usa o preço de abertura do pregão seguinte ao sinal; o sinal do último pregão é executado ao fechamento."
+        )
+    if eh_equilibrado:
+        limitacoes.append(
+            "modo Equilibrado do backtest usa as listas disponíveis no motor ponto-no-tempo: sem upside_consenso e sem regularidade_proventos."
+        )
 
     inicio_efetivo = inicio
-    if nome in ESTRATEGIAS_FUNDAMENTALISTAS:
+    if nome in ESTRATEGIAS_FUNDAMENTALISTAS or eh_equilibrado:
         if primeira_foto is None:
             limitacoes.append(
                 "sem foto de fundamentos no banco: esta estratégia não pode ser "
@@ -865,6 +1045,7 @@ def simular(
         )
         return {
             "estrategia": nome,
+            "execucao": execucao,
             "inicio": inicio_efetivo.isoformat(),
             "inicio_pedido": inicio_pedido.isoformat(),
             "fim": fim.isoformat(),
@@ -905,6 +1086,7 @@ def simular(
         limitacoes.append("não há sessão de negociação no período escolhido.")
         return {
             "estrategia": nome,
+            "execucao": execucao,
             "inicio": inicio_efetivo.isoformat(),
             "inicio_pedido": inicio_pedido.isoformat(),
             "fim": fim.isoformat(),
@@ -953,13 +1135,21 @@ def simular(
     serie_bench = _serie_benchmark(bench_df, calendario, capital_inicial)
 
     precos_ff: dict[str, pd.Series] = {}
+    precos_abertura_ff: dict[str, pd.Series] = {}
     for ticker, df in cotacoes.items():
         if df.empty:
             continue
         serie = df["fechamento"].astype(float)
         serie = serie[~serie.index.duplicated(keep="last")].sort_index()
-        completa = serie.reindex(sorted(set(calendario_total) | set(serie.index))).ffill()
+        indice_unificado = sorted(set(calendario_total) | set(serie.index))
+        completa = serie.reindex(indice_unificado).ffill()
         precos_ff[ticker] = completa.reindex(calendario)
+
+        if "abertura" in df.columns:
+            serie_ab = pd.to_numeric(df["abertura"], errors="coerce").astype(float)
+            serie_ab = serie_ab[~serie_ab.index.duplicated(keep="last")].sort_index()
+            completa_ab = serie_ab.reindex(indice_unificado).ffill()
+            precos_abertura_ff[ticker] = completa_ab.reindex(calendario)
 
     benchmark_hist: pd.Series | None = None
     if bench_df is not None and not bench_df.empty:
@@ -985,38 +1175,117 @@ def simular(
         valor = serie_ticker.get(quando)
         return None if pd.isna(valor) else float(valor)
 
-    for quando in calendario:
+    def preco_abertura(ticker: str, quando: pd.Timestamp) -> float | None:
+        serie_ticker = precos_abertura_ff.get(ticker)
+        if serie_ticker is None:
+            return None
+        valor = serie_ticker.get(quando)
+        return None if pd.isna(valor) else float(valor)
+
+    def executar(
+        selecionados: list[str],
+        pesos_novos: dict[str, float],
+        quando: pd.Timestamp,
+        usar_abertura: bool,
+    ) -> None:
+        nonlocal posicoes, caixa
+
+        def preco_exec(ticker: str) -> float | None:
+            if usar_abertura:
+                abertura = preco_abertura(ticker, quando)
+                if abertura is not None and abertura > 0:
+                    return abertura
+            return preco(ticker, quando)
+
+        valor_bruto = caixa
+        for ticker, quantidade in posicoes.items():
+            atual = preco_exec(ticker)
+            if atual is not None:
+                valor_bruto += quantidade * atual
+
+        pesos_atuais: dict[str, float] = {}
+        if valor_bruto > 0:
+            for ticker, quantidade in posicoes.items():
+                atual = preco_exec(ticker)
+                if atual is not None:
+                    pesos_atuais[ticker] = quantidade * atual / valor_bruto
+
+        giro = sum(
+            abs(pesos_novos.get(ticker, 0.0) - pesos_atuais.get(ticker, 0.0))
+            for ticker in set(pesos_novos) | set(pesos_atuais)
+        )
+        custo = valor_bruto * (float(custo_bps) / 10_000.0) * giro
+        valor_liquido = max(0.0, valor_bruto - custo)
+
+        posicoes = {}
+        caixa = valor_liquido
+        if selecionados:
+            for ticker in selecionados:
+                atual = preco_exec(ticker)
+                if atual is None or atual <= 0:
+                    continue
+                alocacao = valor_liquido * pesos_novos[ticker]
+                quantidade = alocacao / atual
+                posicoes[ticker] = quantidade
+                caixa -= alocacao
+
+        carteiras.append(
+            {
+                "data": quando.date().isoformat(),
+                "tickers": list(selecionados),
+                "pesos": [
+                    float(pesos_novos[ticker]) for ticker in selecionados
+                ],
+            }
+        )
+
+    pendente: dict[str, Any] | None = None
+    for indice, quando in enumerate(calendario):
         for ticker, quantidade in list(posicoes.items()):
             for data_ex, valor_provento in proventos.get(ticker, []):
                 if data_anterior < data_ex <= quando.date():
                     caixa += quantidade * valor_provento
 
-        if quando in conjunto_decisoes:
-            valor_bruto = caixa
-            for ticker, quantidade in posicoes.items():
-                atual = preco(ticker, quando)
-                if atual is not None:
-                    valor_bruto += quantidade * atual
-
-            pesos_atuais: dict[str, float] = {}
-            if valor_bruto > 0:
-                for ticker, quantidade in posicoes.items():
-                    atual = preco(ticker, quando)
-                    if atual is not None:
-                        pesos_atuais[ticker] = quantidade * atual / valor_bruto
-
-            selecionados, motivos = _selecionar(
-                nome,
+        if pendente is not None and pendente["quando"] == quando:
+            executar(
+                pendente["selecionados"],
+                pendente["pesos"],
                 quando,
-                universo,
-                cotacoes,
-                ativos,
-                fundamentos,
-                proventos,
-                benchmark_hist,
-                configuracao,
-                top_n,
+                usar_abertura=bool(pendente["abertura"]),
             )
+            pendente = None
+
+        if quando in conjunto_decisoes:
+            if eh_equilibrado:
+                selecionados, motivos = _selecionar_equilibrado(
+                    quando,
+                    universo,
+                    cotacoes,
+                    ativos,
+                    fundamentos,
+                    proventos,
+                    benchmark_hist,
+                    configuracao,
+                    top_n,
+                    incluir_trend=incluir_trend,
+                    deduplicar_emissores=deduplicar_emissores,
+                    max_staleness_dias=max_staleness_dias,
+                )
+            else:
+                selecionados, motivos = _selecionar(
+                    nome,
+                    quando,
+                    universo,
+                    cotacoes,
+                    ativos,
+                    fundamentos,
+                    proventos,
+                    benchmark_hist,
+                    configuracao,
+                    top_n,
+                    deduplicar_emissores=deduplicar_emissores,
+                    max_staleness_dias=max_staleness_dias,
+                )
             if not selecionados:
                 resumo = ", ".join(
                     f"{quantidade} {motivo}"
@@ -1034,45 +1303,23 @@ def simular(
                 if selecionados
                 else {}
             )
-            giro = sum(
-                abs(pesos_novos.get(ticker, 0.0) - pesos_atuais.get(ticker, 0.0))
-                for ticker in set(pesos_novos) | set(pesos_atuais)
-            )
-            custo = valor_bruto * (float(custo_bps) / 10_000.0) * giro
-            valor_liquido = max(0.0, valor_bruto - custo)
-
-            posicoes = {}
-            caixa = valor_liquido
-            if selecionados:
-                for ticker in selecionados:
-                    atual = preco(ticker, quando)
-                    if atual is None or atual <= 0:
-                        continue
-                    alocacao = valor_liquido * pesos_novos[ticker]
-                    quantidade = alocacao / atual
-                    posicoes[ticker] = quantidade
-                    caixa -= alocacao
-
-            carteiras.append(
-                {
-                    "data": quando.date().isoformat(),
-                    "tickers": list(selecionados),
-                    "pesos": [
-                        float(pesos_novos[ticker]) for ticker in selecionados
-                    ],
+            if execucao == "close":
+                executar(selecionados, pesos_novos, quando, usar_abertura=False)
+            elif indice + 1 < len(calendario):
+                pendente = {
+                    "quando": calendario[indice + 1],
+                    "selecionados": selecionados,
+                    "pesos": pesos_novos,
+                    "abertura": True,
                 }
-            )
-            valor = caixa
-            for ticker, quantidade in posicoes.items():
-                atual = preco(ticker, quando)
-                if atual is not None:
-                    valor += quantidade * atual
-        else:
-            valor = caixa
-            for ticker, quantidade in posicoes.items():
-                atual = preco(ticker, quando)
-                if atual is not None:
-                    valor += quantidade * atual
+            else:
+                executar(selecionados, pesos_novos, quando, usar_abertura=False)
+
+        valor = caixa
+        for ticker, quantidade in posicoes.items():
+            atual = preco(ticker, quando)
+            if atual is not None:
+                valor += quantidade * atual
 
         serie.append(
             {
@@ -1113,6 +1360,7 @@ def simular(
 
     return {
         "estrategia": nome,
+        "execucao": execucao,
         "inicio": inicio_real.isoformat(),
         "inicio_pedido": inicio_pedido.isoformat(),
         "fim": fim_real.isoformat(),
@@ -1134,4 +1382,77 @@ def simular(
             else None,
             "primeira_cotacao": primeira_cotacao.isoformat() if primeira_cotacao else None,
         },
+    }
+
+
+def _somar_meses(data: date, meses: int) -> date:
+    total = data.year * 12 + (data.month - 1) + int(meses)
+    ano, mes = divmod(total, 12)
+    mes += 1
+    dia = min(data.day, calendar.monthrange(ano, mes)[1])
+    return date(ano, mes, dia)
+
+
+def simular_multistart(
+    estrategia: str,
+    inicio: date,
+    fim: date,
+    trilhas: int = 6,
+    **kwargs: Any,
+) -> dict[str, Any]:
+    """Roda o mesmo backtest em trilhas com deslocamento mensal (Jun/Dez, Jul/Jan...)."""
+
+    inicio = _data(inicio)
+    fim = _data(fim)
+    resultados: list[dict[str, Any]] = []
+    for i in range(max(1, int(trilhas))):
+        inicio_i = _somar_meses(inicio, i)
+        if inicio_i >= fim:
+            break
+        resultado = simular(estrategia, inicio_i, fim, **kwargs)
+        resultados.append(
+            {
+                "trilha": i + 1,
+                "inicio": inicio_i.isoformat(),
+                "resultado": resultado,
+            }
+        )
+
+    resumo: dict[str, Any] = {}
+    for campo in (
+        "retorno_total_pct",
+        "retorno_anualizado_pct",
+        "volatilidade_anual_pct",
+        "drawdown_maximo_pct",
+    ):
+        vals = [
+            float(t["resultado"][campo])
+            for t in resultados
+            if t["resultado"].get(campo) is not None
+        ]
+        if vals:
+            resumo[campo] = {
+                "media": statistics.mean(vals),
+                "mediana": statistics.median(vals),
+                "pior": min(vals),
+                "melhor": max(vals),
+            }
+        else:
+            resumo[campo] = None
+
+    bench_vals = [
+        float(t["resultado"]["benchmark"]["retorno_total_pct"])
+        for t in resultados
+        if (t["resultado"].get("benchmark") or {}).get("retorno_total_pct") is not None
+    ]
+    resumo["benchmark_retorno_medio_pct"] = (
+        statistics.mean(bench_vals) if bench_vals else None
+    )
+
+    return {
+        "estrategia": _normalizar_estrategia(estrategia),
+        "inicio": inicio.isoformat(),
+        "fim": fim.isoformat(),
+        "trilhas": resultados,
+        "resumo": resumo,
     }

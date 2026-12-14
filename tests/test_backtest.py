@@ -5,7 +5,7 @@ import pandas as pd
 import pytest
 
 from app import config, db
-from app.motor import backtest
+from app.motor import backtest, estrategias
 
 
 @pytest.fixture()
@@ -386,4 +386,357 @@ def test_rebalanceamento_sem_elegiveis_nomeia_o_que_faltou_com_contagem(banco):
         if "nenhum ativo elegível em 2026-10-28" in item
     )
     assert "20" in limitacao
+
+
+def test_somar_meses():
+    assert backtest._somar_meses(date(2024, 1, 31), 1) == date(2024, 2, 29)
+    assert backtest._somar_meses(date(2024, 12, 15), 2) == date(2025, 2, 15)
+    assert backtest._somar_meses(date(2024, 1, 15), 13) == date(2025, 2, 15)
+
+
+def test_execucao_t1_open_usa_abertura_e_data_seguinte(banco):
+    datas = pd.bdate_range("2025-01-02", periods=30)
+    fechamentos = [10.0] * len(datas)
+    aberturas = [10.0] * len(datas)
+    aberturas[1] = 20.0
+
+    db.upsert_ativo("AAAA3", nome="Empresa AAAA3", classe="acao_b3", setor="Energia")
+    db.gravar_cotacoes(
+        "AAAA3",
+        pd.DataFrame(
+            {
+                "data": datas,
+                "abertura": aberturas,
+                "maxima": np.maximum(aberturas, fechamentos) * 1.01,
+                "minima": np.minimum(aberturas, fechamentos) * 0.99,
+                "fechamento": fechamentos,
+                "volume": 1_000_000.0,
+            }
+        ),
+    )
+    db.gravar_fundos(
+        "AAAA3",
+        datas[0].date().isoformat(),
+        {
+            "pl": 10.0,
+            "pvp": 1.0,
+            "divida_liquida_patrim": 0.5,
+            "lucro_12m": 10.0,
+            "liquidez_corrente": 2.0,
+            "lpa": 1.0,
+            "vpa_calculado": 2.0,
+        },
+    )
+
+    res_close = backtest.simular(
+        "graham",
+        datas[0].date(),
+        datas[-1].date(),
+        rebalanceamento_meses=3,
+        top_n=1,
+        execucao="close",
+        custo_bps=0,
+    )
+    res_open = backtest.simular(
+        "graham",
+        datas[0].date(),
+        datas[-1].date(),
+        rebalanceamento_meses=3,
+        top_n=1,
+        execucao="t1_open",
+        custo_bps=0,
+    )
+
+    assert res_open["execucao"] == "t1_open"
+    assert res_open["carteiras"][0]["data"] == datas[1].date().isoformat()
+    assert res_open["valor_final"] < res_close["valor_final"]
+    assert any("T+1 open" in item for item in res_open["limitacoes"])
+
+
+def test_staleness_exclui_fundamento_antigo(banco):
+    datas = pd.bdate_range("2024-01-02", "2025-06-30")
+    _inserir_ativo(
+        "AAAA3",
+        datas,
+        [10.0] * len(datas),
+        campos={
+            "pl": 10.0,
+            "pvp": 1.0,
+            "divida_liquida_patrim": 0.5,
+            "lucro_12m": 10.0,
+            "liquidez_corrente": 2.0,
+            "lpa": 1.0,
+            "vpa_calculado": 2.0,
+        },
+        data_ref="2024-01-01",
+    )
+
+    com_limite = backtest.simular(
+        "graham",
+        date(2025, 1, 2),
+        date(2025, 6, 30),
+        rebalanceamento_meses=3,
+        top_n=1,
+        max_staleness_dias=210,
+    )
+    assert com_limite["rebalanceamentos"] >= 1
+    assert all(not carteira["tickers"] for carteira in com_limite["carteiras"])
+
+    sem_limite = backtest.simular(
+        "graham",
+        date(2025, 1, 2),
+        date(2025, 6, 30),
+        rebalanceamento_meses=3,
+        top_n=1,
+    )
+    assert any("AAAA3" in carteira["tickers"] for carteira in sem_limite["carteiras"])
+
+
+def test_dedup_emissores_no_top(banco):
+    datas = pd.bdate_range("2025-01-02", periods=30)
+    campos_base = {
+        "pl": 8.0,
+        "pvp": 1.0,
+        "divida_liquida_patrim": 0.5,
+        "lucro_12m": 10.0,
+        "liquidez_corrente": 2.0,
+        "vpa_calculado": 4.0,
+    }
+    _inserir_ativo(
+        "PETR3",
+        datas,
+        [10.0] * len(datas),
+        campos={**campos_base, "lpa": 3.0, "vpa": 4.0},
+        data_ref="2025-01-02",
+        setor="Petróleo",
+    )
+    _inserir_ativo(
+        "PETR4",
+        datas,
+        [10.0] * len(datas),
+        campos={**campos_base, "lpa": 2.5, "vpa": 4.0},
+        data_ref="2025-01-02",
+        setor="Petróleo",
+    )
+    _inserir_ativo(
+        "VALE3",
+        datas,
+        [10.0] * len(datas),
+        campos={**campos_base, "lpa": 2.0, "vpa": 4.0},
+        data_ref="2025-01-02",
+        setor="Mineração",
+    )
+
+    sem_dedup = backtest.simular(
+        "graham",
+        datas[0].date(),
+        datas[-1].date(),
+        rebalanceamento_meses=3,
+        top_n=2,
+        deduplicar_emissores=False,
+    )
+    assert sem_dedup["carteiras"][0]["tickers"] == ["PETR3", "PETR4"]
+
+    com_dedup = backtest.simular(
+        "graham",
+        datas[0].date(),
+        datas[-1].date(),
+        rebalanceamento_meses=3,
+        top_n=2,
+        deduplicar_emissores=True,
+    )
+    assert com_dedup["carteiras"][0]["tickers"] == ["PETR3", "VALE3"]
+
+
+def test_multistart_devolve_trilhas_e_resumo(banco):
+    datas = pd.bdate_range("2024-01-02", "2025-12-31")
+    _inserir_ativo("AAAA3", datas, np.linspace(10.0, 30.0, len(datas)))
+    _inserir_ativo("BBBB3", datas, np.linspace(12.0, 24.0, len(datas)))
+
+    res = backtest.simular_multistart(
+        "trend_template",
+        date(2025, 1, 2),
+        date(2025, 12, 31),
+        trilhas=3,
+        rebalanceamento_meses=3,
+        top_n=1,
+    )
+
+    assert len(res["trilhas"]) == 3
+    assert [t["inicio"] for t in res["trilhas"][:2]] == ["2025-01-02", "2025-02-02"]
+    assert isinstance(res["resumo"]["retorno_total_pct"]["media"], float)
+
+
+def test_selecionar_equilibrado_cobertura_e_dedup(monkeypatch):
+    ativos = {
+        "BANCO3": {"ticker": "BANCO3", "setor": "Bancos", "classe": "acao_b3"},
+        "PETR3": {"ticker": "PETR3", "setor": "Petróleo", "classe": "acao_b3"},
+        "PETR4": {"ticker": "PETR4", "setor": "Petróleo", "classe": "acao_b3"},
+        "VALE3": {"ticker": "VALE3", "setor": "Mineração", "classe": "acao_b3"},
+        "PEQ3": {"ticker": "PEQ3", "setor": "Energia", "classe": "acao_b3"},
+        "OUTRO3": {"ticker": "OUTRO3", "setor": "Energia", "classe": "acao_b3"},
+    }
+    listas_fake = {
+        "magic_formula": ["PETR3", "VALE3", "PETR4", "OUTRO3"],
+        "earnings_yield": ["PETR3", "VALE3", "PETR4", "OUTRO3"],
+        "pl_roe": ["BANCO3", "PETR3", "VALE3", "PETR4", "PEQ3"],
+        "graham": ["PETR3", "VALE3", "PETR4", "OUTRO3"],
+        "bazin": ["BANCO3", "PETR3", "VALE3", "PETR4", "PEQ3"],
+        "dividendos": ["BANCO3", "OUTRO3"],
+        "qualidade": [],
+        "trend_template": [],
+    }
+
+    def fake_selecionar(estrategia, *args, **kwargs):
+        return list(listas_fake.get(estrategia, [])), {}
+
+    monkeypatch.setattr(backtest, "_selecionar", fake_selecionar)
+
+    selecionados, motivos = backtest._selecionar_equilibrado(
+        date(2025, 1, 2),
+        list(ativos),
+        {},
+        ativos,
+        {},
+        {},
+        None,
+        estrategias.CONFIG_PADRAO,
+        10,
+        deduplicar_emissores=True,
+    )
+    assert motivos == {}
+    assert selecionados == ["BANCO3", "PETR3", "VALE3"]
+    assert "PETR4" not in selecionados
+    assert "PEQ3" not in selecionados
+    assert "OUTRO3" not in selecionados
+
+    sem_dedup, _ = backtest._selecionar_equilibrado(
+        date(2025, 1, 2),
+        list(ativos),
+        {},
+        ativos,
+        {},
+        {},
+        None,
+        estrategias.CONFIG_PADRAO,
+        10,
+        deduplicar_emissores=False,
+    )
+    assert sem_dedup == ["BANCO3", "PETR3", "VALE3", "PETR4"]
+
+    sem_trend, _ = backtest._selecionar_equilibrado(
+        date(2025, 1, 2),
+        list(ativos),
+        {},
+        ativos,
+        {},
+        {},
+        None,
+        estrategias.CONFIG_PADRAO,
+        10,
+        cobertura_min=0.65,
+        incluir_trend=False,
+    )
+    assert sem_trend == ["BANCO3", "PETR3", "VALE3"]
+
+    com_trend, _ = backtest._selecionar_equilibrado(
+        date(2025, 1, 2),
+        list(ativos),
+        {},
+        ativos,
+        {},
+        {},
+        None,
+        estrategias.CONFIG_PADRAO,
+        10,
+        cobertura_min=0.65,
+        incluir_trend=True,
+    )
+    assert com_trend == ["BANCO3"]
+
+    limite_exato, _ = backtest._selecionar_equilibrado(
+        date(2025, 1, 2),
+        list(ativos),
+        {},
+        ativos,
+        {},
+        {},
+        None,
+        estrategias.CONFIG_PADRAO,
+        10,
+        cobertura_min=0.625,
+        incluir_trend=True,
+    )
+    assert limite_exato == ["BANCO3", "PETR3", "VALE3"]
+
+    acima_limite, _ = backtest._selecionar_equilibrado(
+        date(2025, 1, 2),
+        list(ativos),
+        {},
+        ativos,
+        {},
+        {},
+        None,
+        estrategias.CONFIG_PADRAO,
+        10,
+        cobertura_min=0.6251,
+        incluir_trend=True,
+    )
+    assert acima_limite == ["BANCO3"]
+
+
+def test_simular_equilibrado_integra_motor(banco):
+    datas = pd.bdate_range("2024-01-02", "2025-06-30")
+    proventos = [
+        {"data_ex": f"{ano:04d}-{mes:02d}-15", "valor": 0.10}
+        for ano in range(2022, 2026)
+        for mes in range(1, 13)
+        if date(ano, mes, 15) <= date(2025, 6, 30)
+    ]
+    campos_base = {
+        "pl": 5.0,
+        "pvp": 0.8,
+        "divida_liquida": 100.0,
+        "patrimonio_liquido": 1000.0,
+        "divida_liquida_patrim": 0.1,
+        "ebitda": 200.0,
+        "lucro_12m": 200.0,
+        "liquidez_corrente": 2.0,
+        "lpa": 2.0,
+        "vpa_calculado": 12.5,
+        "dy": 10.0,
+        "roe": 20.0,
+        "roic": 18.0,
+        "margem_liquida": 15.0,
+    }
+    _inserir_ativo(
+        "AAAA3",
+        datas,
+        np.linspace(10.0, 12.0, len(datas)),
+        campos=campos_base,
+        data_ref="2024-01-02",
+        proventos=proventos,
+    )
+    _inserir_ativo(
+        "BBBB3",
+        datas,
+        np.linspace(10.0, 11.0, len(datas)),
+        campos=campos_base,
+        data_ref="2024-01-02",
+        proventos=proventos,
+    )
+
+    resultado = backtest.simular(
+        "equilibrado",
+        date(2025, 1, 2),
+        date(2025, 6, 30),
+        rebalanceamento_meses=3,
+    )
+
+    assert resultado["erro"] is None
+    assert resultado["estrategia"] == "equilibrado"
+    assert resultado["execucao"] == "close"
+    assert any("modo Equilibrado" in item for item in resultado["limitacoes"])
+    assert resultado["rebalanceamentos"] >= 1
+    assert any(carteira["tickers"] for carteira in resultado["carteiras"])
 

@@ -307,3 +307,99 @@ def test_motivos_de_fii_mostram_duas_casas_decimais():
     assert resultado["motivos"]["dy"] == "DY 12m: 10.57%"
     assert resultado["motivos"]["pvp"] == "P/VP: 0.92"
     assert resultado["motivos"]["regularidade"] == "meses com provento em 24: 23"
+
+
+def test_liquidez_min_reprova_abaixo_do_piso_nas_quatro_estrategias():
+    casos = [
+        (
+            est.magic_formula,
+            {
+                "setor": "Energia",
+                "ebit_12m": 100.0,
+                "valor_firma": 1000.0,
+                "capital_investido": 500.0,
+            },
+        ),
+        (est.pl_roe, {"pl": 6.0, "roe": 22.0}),
+        (
+            est.graham,
+            {
+                "pl": 10.0,
+                "pvp": 1.0,
+                "divida_liquida_patrim": 0.5,
+                "lucro_12m": 10.0,
+                "liquidez_corrente": 2.0,
+                "lpa": 1.0,
+                "vpa": 2.0,
+            },
+        ),
+        (
+            est.bazin,
+            {
+                "preco": 10.0,
+                "dividendos_medios_por_acao": 1.0,
+                "anos_dividendos": 5,
+                "dy": 5.0,
+            },
+        ),
+    ]
+    config = _config()
+    for funcao, base in casos:
+        baixo = funcao({**base, "liquidez_diaria_brl": 50_000}, config)
+        assert baixo["elegivel"] is False
+        assert "liquidez" in baixo["reprovados"]
+        assert "abaixo do mínimo" in baixo["motivos"]["liquidez"]
+
+        alto = funcao({**base, "liquidez_diaria_brl": 1_000_000}, config)
+        assert alto["elegivel"] is True
+
+        sem_campo = funcao(dict(base), config)
+        assert sem_campo["elegivel"] is True
+
+
+def test_liquidez_usa_config_bdr_e_override():
+    config = _config()
+    config["acoes"]["liquidez_min"] = 2_000_000
+    ativo = {"pl": 6.0, "roe": 22.0, "liquidez_diaria_brl": 1_500_000}
+
+    reprovado = est.pl_roe(ativo, config)
+    assert reprovado["elegivel"] is False
+    assert "liquidez" in reprovado["reprovados"]
+
+    bdr = est.pl_roe({**ativo, "classe": "bdr"}, config)
+    assert bdr["elegivel"] is True
+
+
+def test_dividendos_anuais_blocos_moveis_365_dias():
+    ativo = {
+        "proventos": [
+            {"data_ex": "2020-07-01", "valor": 5.0},
+            {"data_ex": "2021-01-02", "valor": 1.0},
+            {"data_ex": "2023-03-01", "valor": 2.0},
+        ],
+        "proventos_ja_por_acao": True,
+        "data_referencia": "2021-06-30",
+    }
+
+    assert est._dividendos_anuais(ativo) == [(2021, 6.0)]
+    assert est.dividendos_anuais_mediana(ativo, 5) == (6.0, 1)
+
+
+def test_dividendos_anuais_dict_explicito_inalterado():
+    ativo = {"dividendos_por_ano": {"2023": 1.0, "2021": 2.0}}
+
+    assert est._dividendos_anuais(ativo) == [(2021, 2.0), (2023, 1.0)]
+
+
+def test_dividendos_anuais_limite_inferior_exclusivo():
+    ativo = {
+        "proventos": [
+            {"data_ex": "2024-06-30", "valor": 3.0},
+            {"data_ex": "2024-07-01", "valor": 4.0},
+        ],
+        "proventos_ja_por_acao": True,
+        "data_referencia": "2025-06-30",
+    }
+
+    assert est._dividendos_anuais(ativo, periodo_anos=1) == [(2025, 4.0)]
+    assert est._dividendos_anuais(ativo) == [(2024, 3.0), (2025, 4.0)]

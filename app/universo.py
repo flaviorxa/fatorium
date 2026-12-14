@@ -447,3 +447,57 @@ def excluir(ticker: str) -> dict[str, Any]:
         "contagem": contagem,
         "acao": "excluido",
     }
+
+
+def substituir(
+    tickers: dict[str, str], motivo: str = "universo pronto"
+) -> dict[str, Any]:
+    """Substitui toda a lista oficial pelos tickers informados, gerando backup."""
+
+    por_classe: dict[str, list[str]] = {c: [] for c in ORDEM_SECOES}
+    vistos: dict[str, set[str]] = {c: set() for c in ORDEM_SECOES}
+    for bruto, classe in tickers.items():
+        normalizado = validar_ticker(bruto, classe)
+        if normalizado not in vistos[classe]:
+            vistos[classe].add(normalizado)
+            por_classe[classe].append(normalizado)
+
+    contagens = {c: len(itens) for c, itens in por_classe.items() if itens}
+    total = sum(contagens.values())
+    if total == 0:
+        raise ValueError("lista vazia: nenhum ticker válido")
+
+    arquivo = caminho_lista()
+    original = _ler_texto(arquivo)
+    fim = _fim_linha(original)
+    hoje = date.today().strftime("%d/%m/%Y")
+
+    partes = [
+        "# Lista de Ativos — FATORIUM",
+        "",
+        f"> Atualizado: {hoje} — {motivo}",
+        "",
+    ]
+    for classe in ORDEM_SECOES:
+        itens = por_classe[classe]
+        if not itens:
+            continue
+        partes.append(f"## {NOME_SECAO[classe]} ({len(itens)})")
+        partes.append(", ".join(itens))
+        partes.append("")
+
+    partes.extend(
+        [
+            "---",
+            "*Lista gerada a partir de um universo pronto do FATORIUM.*",
+        ]
+    )
+    novo = fim.join(partes) + fim
+
+    caminho_backup = _preparar_backup(original)
+    _gravar_atomico(arquivo, novo)
+    return {
+        "total": total,
+        "por_classe": contagens,
+        "backup": str(caminho_backup),
+    }

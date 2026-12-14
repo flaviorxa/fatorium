@@ -297,3 +297,26 @@ def test_inativo_some_dos_rankings_e_do_consolidado(tmp_path, monkeypatch):
     assert all(
         item["ticker"] != "BBBB3" for item in resultado["graham"]["itens"]
     )
+
+
+def test_substituir_troca_lista_e_faz_backup(tmp_path, monkeypatch):
+    _copiar_lista(tmp_path, monkeypatch)
+
+    resultado = universo.substituir(
+        {"PETR4": "acao_b3", "VALE3": "acao_b3"},
+        motivo="teste",
+    )
+
+    lido = universo.ler()
+    assert set(lido) == {"PETR4", "VALE3"}
+    assert all(info["classe"] == "acao_b3" for info in lido.values())
+    assert resultado["total"] == 2
+    assert resultado["por_classe"] == {"acao_b3": 2}
+    assert Path(resultado["backup"]).exists()
+    assert list((tmp_path / "backups").glob("lista-ativos-*.md"))
+
+    with pytest.raises(ValueError):
+        universo.substituir({"XX": "acao_b3"})
+
+    with pytest.raises(ValueError):
+        universo.substituir({})

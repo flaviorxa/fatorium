@@ -5,19 +5,49 @@
 {% block conteudo %}
 <p class="trilha"><a href="/rankings">Rankings</a> / Consolidado</p>
 <h1>Ranking consolidado</h1>
-<p class="ajuda">
-  Para cada ativo, o percentil é <code>(N − posição + 1) / N</code> dentro de
-  cada lista (1,0 = primeiro de N; 0,0 = último). A pontuação é a média dos
-  percentis × 100, o que compara listas de tamanhos diferentes. Entram apenas
-  ativos presentes em pelo menos {{ min_listas }} listas; o desempate é listas
-  (maior primeiro), pontuação (maior primeiro) e ticker.
-</p>
+
+{% set sufixo = "" %}
+{% if min_listas %}{% set sufixo = sufixo ~ "&min_listas=" ~ min_listas %}{% endif %}
+{% if classe %}{% set sufixo = sufixo ~ "&classe=" ~ classe %}{% endif %}
+<nav class="abas" aria-label="Modos do consolidado">
+  <a href="/rankings/consolidado?modo=classico{{ sufixo }}" {% if modo == "classico" %}aria-current="page"{% endif %}>Clássico</a>
+  <a href="/rankings/consolidado?modo=equilibrado{{ sufixo }}" {% if modo == "equilibrado" %}aria-current="page"{% endif %}>Equilibrado</a>
+  <a href="/rankings/consolidado?modo=personalizado{{ sufixo }}" {% if modo == "personalizado" %}aria-current="page"{% endif %}>Personalizado</a>
+</nav>
+
+{% if modo == "equilibrado" %}
+  <p class="ajuda">
+    Cada ativo recebe o percentil <code>(N − posição + 1) / N</code> em cada lista
+    e a pontuação é a média dos percentis × 100. Entram apenas ativos em pelo menos
+    {{ min_listas }} listas e com cobertura relativa ao setor >= {{ cobertura_min }}%.
+    Bancos e seguradoras usam somente as listas aplicáveis (P/L × ROE, Bazin,
+    Dividendos e Regularidade 24m). O Trend Template fica desligado por padrão e a
+    cobertura exibida é limitada a 100%.
+  </p>
+{% elif modo == "personalizado" %}
+  <p class="ajuda">
+    Calcula em memória a média dos percentis apenas sobre as listas escolhidas
+    abaixo (entra quem aparece em pelo menos 1 delas). Os filtros geram uma URL
+    compartilhável.
+  </p>
+{% else %}
+  <p class="ajuda">
+    Para cada ativo, o percentil é <code>(N − posição + 1) / N</code> dentro de
+    cada lista (1,0 = primeiro de N; 0,0 = último). A pontuação é a média dos
+    percentis × 100, o que compara listas de tamanhos diferentes. Entram apenas
+    ativos presentes em pelo menos {{ min_listas }} listas; o desempate é listas
+    (maior primeiro), pontuação (maior primeiro) e ticker.
+  </p>
+{% endif %}
 
 <form method="get" action="/rankings/consolidado" class="filtros">
-  <div class="campo">
-    <label for="min_listas">Mínimo de listas</label>
-    <input id="min_listas" name="min_listas" type="number" min="1" value="{{ min_listas }}">
-  </div>
+  <input type="hidden" name="modo" value="{{ modo }}">
+  {% if modo != "personalizado" %}
+    <div class="campo">
+      <label for="min_listas">Mínimo de listas</label>
+      <input id="min_listas" name="min_listas" type="number" min="1" value="{{ min_listas }}">
+    </div>
+  {% endif %}
   <div class="campo">
     <label for="classe">Classe</label>
     <select id="classe" name="classe">
@@ -27,13 +57,47 @@
       {% endfor %}
     </select>
   </div>
+  {% if modo == "equilibrado" %}
+    <div class="campo">
+      <label>
+        <input type="checkbox" name="trend" value="1" {% if trend %}checked{% endif %}>
+        Incluir Trend Template
+      </label>
+      <input type="hidden" name="dedup" value="0">
+      <label>
+        <input type="checkbox" name="dedup" value="1" {% if dedup %}checked{% endif %}>
+        1 ação por empresa (deduplicar emissores)
+      </label>
+    </div>
+  {% elif modo == "personalizado" %}
+    <input type="hidden" name="listas_presente" value="1">
+    <div class="campo">
+      <span>Listas</span>
+      {% for opcao in listas_disponiveis %}
+        <label>
+          <input type="checkbox" name="listas" value="{{ opcao.chave }}" {% if opcao.chave in listas_selecionadas %}checked{% endif %}>
+          {{ opcao.nome }}
+        </label>
+      {% endfor %}
+    </div>
+    <div class="campo">
+      <label>
+        <input type="checkbox" name="dedup" value="1" {% if dedup %}checked{% endif %}>
+        1 ação por empresa
+      </label>
+    </div>
+  {% endif %}
   <div class="acoes">
     <button type="submit">Aplicar</button>
   </div>
 </form>
 
 <p class="ajuda">
-  {{ itens|length }} ativo(s) com {{ min_listas }} ou mais listas ·
+  {% if modo == "personalizado" %}
+    {{ itens|length }} ativo(s) nas listas selecionadas ·
+  {% else %}
+    {{ itens|length }} ativo(s) com {{ min_listas }} ou mais listas ·
+  {% endif %}
   colunas de posição mostram a posição dentro de cada estratégia.
 </p>
 
@@ -45,6 +109,9 @@
         <th scope="col">Ticker</th>
         <th scope="col">Classe</th>
         <th scope="col" class="num">Listas</th>
+        {% if modo == "equilibrado" %}
+          <th scope="col" class="num">Cobertura</th>
+        {% endif %}
         <th scope="col" class="num">Pontuação</th>
         {% for estrategia in estrategias %}
           <th scope="col" class="num">{{ nomes_curtos[estrategia] }}</th>
@@ -61,9 +128,18 @@
         {% set indicadores = item.get("indicadores", {}) %}
         <tr>
           <td class="num">{{ loop.index }}</td>
-          <td><a href="/ativos/{{ item.ticker }}">{{ item.ticker }}</a></td>
+          <td><a href="/ativos/{{ item.ticker }}">{{ item.ticker }}</a>{% if item.defasado %}<span class="badge-defasagem" title="Último dado de fundamentos com {{ item.dias_ref }} dias (> 210)">defasado</span>{% endif %}</td>
           <td>{{ nome_classe(item.classe) }}</td>
-          <td class="num">{{ item.listas }}</td>
+          <td class="num">
+            {% if modo == "equilibrado" %}
+              {{ item.listas }}/{{ item.aplicaveis }}
+            {% else %}
+              {{ item.listas }}
+            {% endif %}
+          </td>
+          {% if modo == "equilibrado" %}
+            <td class="num" title="Cobertura bruta: {{ formato.percentual(item.cobertura_bruta * 100) or 'N/A' }}">{{ formato.percentual(item.cobertura_pct) or "N/A" }}</td>
+          {% endif %}
           <td class="num">{{ formato.numero(item.pontuacao) or "N/A" }}</td>
           {% for estrategia in estrategias %}
             {% set posicao = item.posicoes.get(estrategia) %}
@@ -83,12 +159,80 @@
         </tr>
       {% else %}
         <tr>
-          <td colspan="{{ 10 + estrategias|length }}">Nenhum ativo atende aos filtros.</td>
+          <td colspan="{{ 10 + estrategias|length + (1 if modo == "equilibrado" else 0) }}">Nenhum ativo atende aos filtros.</td>
         </tr>
       {% endfor %}
     </tbody>
   </table>
 </div>
+
+<section aria-labelledby="rebalanceamento">
+  <h2 id="rebalanceamento">Rebalanceamento</h2>
+  <form method="get" action="/rankings/consolidado" class="filtros">
+    <input type="hidden" name="modo" value="{{ modo }}">
+    {% if modo != "personalizado" %}
+      <input type="hidden" name="min_listas" value="{{ min_listas }}">
+    {% endif %}
+    {% if classe %}
+      <input type="hidden" name="classe" value="{{ classe }}">
+    {% endif %}
+    {% if modo == "equilibrado" and trend %}
+      <input type="hidden" name="trend" value="1">
+    {% endif %}
+    {% if modo == "equilibrado" %}
+      <input type="hidden" name="dedup" value="{{ 1 if dedup else 0 }}">
+    {% elif modo == "personalizado" and dedup %}
+      <input type="hidden" name="dedup" value="1">
+    {% endif %}
+    {% if modo == "personalizado" %}
+      <input type="hidden" name="listas_presente" value="1">
+      {% for escolhida in listas_selecionadas %}
+        <input type="hidden" name="listas" value="{{ escolhida }}">
+      {% endfor %}
+    {% endif %}
+    <div class="campo">
+      <label for="aporte">Aporte para os Top 10 (R$)</label>
+      <input id="aporte" name="aporte" type="number" min="0" step="100" value="{{ aporte|int if aporte else '' }}" placeholder="10000">
+    </div>
+    <div class="acoes">
+      <button type="submit">Calcular</button>
+    </div>
+  </form>
+  <p class="ajuda">Divide o aporte igualmente entre os primeiros ativos com preço e sugere a quantidade inteira de ações de cada um.</p>
+  {% if rebalanceamento %}
+    {% if rebalanceamento.itens %}
+      <div class="tabela-rolagem">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">Ticker</th>
+              <th scope="col" class="num">Preço</th>
+              <th scope="col" class="num">Quantidade</th>
+              <th scope="col" class="num">Custo</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for sugestao in rebalanceamento.itens %}
+              <tr>
+                <td><a href="/ativos/{{ sugestao.ticker }}">{{ sugestao.ticker }}</a></td>
+                <td class="num">{{ formato.moeda(sugestao.preco) }}</td>
+                <td class="num">{{ sugestao.quantidade }}</td>
+                <td class="num">{{ formato.moeda(sugestao.custo) }}</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <p class="ajuda">
+        Valor por ativo: {{ formato.moeda(rebalanceamento.aporte / (rebalanceamento.itens|length)) }} ·
+        Investido: {{ formato.moeda(rebalanceamento.investido) }} ·
+        Sobra: {{ formato.moeda(rebalanceamento.sobra) }}
+      </p>
+    {% else %}
+      <p class="ajuda">Nenhum ativo com preço válido para o aporte informado.</p>
+    {% endif %}
+  {% endif %}
+</section>
 
 <p class="ajuda">Gerado em {{ formato.data_br(gerado_em) }} a partir dos rankings mais recentes de cada estratégia ativa.</p>
 {% endblock %}

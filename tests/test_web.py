@@ -7,7 +7,7 @@ import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
 
-from app import config, db
+from app import config, db, universo
 from app.api.main import app
 from app.motor import rankings
 from tests.conftest import CABECALHO_TESTE
@@ -1413,6 +1413,99 @@ def test_onde_operar_usa_a_classe_certa_da_raiz(monkeypatch, tmp_path):
     bloco = resposta.text.split('aria-labelledby="onde"')[1].split("</section>")[0]
     assert "BPAC11" in bloco
     assert "BPAC5<" not in bloco
+
+
+def test_consolidado_modo_equilibrado_exibe_cobertura_e_controles(cliente):
+    resposta = cliente.get("/rankings/consolidado?modo=equilibrado")
+
+    assert resposta.status_code == 200
+    assert "Equilibrado" in resposta.text
+    assert "Cobertura" in resposta.text
+    assert "Trend Template" in resposta.text
+    assert "1 ação por empresa" in resposta.text
+
+
+def test_consolidado_modo_personalizado_e_classico(cliente):
+    resposta_pers = cliente.get(
+        "/rankings/consolidado?modo=personalizado&listas=graham&dedup=1"
+    )
+
+    assert resposta_pers.status_code == 200
+    assert "Personalizado" in resposta_pers.text
+    assert re.search(r'value="graham"[^>]*checked', resposta_pers.text)
+
+    resposta_classico = cliente.get("/rankings/consolidado?modo=classico")
+
+    assert resposta_classico.status_code == 200
+    assert "Cobertura" not in resposta_classico.text
+
+
+def test_pagina_estrategias_salva_piso_de_liquidez(cliente):
+    pagina = cliente.get("/estrategias")
+    assert pagina.status_code == 200
+    assert "Piso de liquidez" in pagina.text
+
+    resposta = cliente.post(
+        "/estrategias/liquidez",
+        data={"liquidez_min": "1000000"},
+        headers={"Origin": "http://testserver"},
+        follow_redirects=False,
+    )
+
+    assert resposta.status_code == 303
+    assert db.ler_configuracao("acoes_liquidez_min") == 1_000_000.0
+
+
+def test_consolidado_rebalanceamento_e_badge(cliente):
+    resposta = cliente.get(
+        "/rankings/consolidado?modo=personalizado&listas=graham&aporte=1000"
+    )
+
+    assert resposta.status_code == 200
+    assert "Rebalanceamento" in resposta.text
+    assert "50" in resposta.text
+
+    _inserir_ranking(
+        ticker="PETR4",
+        estrategia="graham",
+        dados_extra={"data_ref": "2025-01-01"},
+    )
+    resposta_defasado = cliente.get(
+        "/rankings/consolidado?modo=personalizado&listas=graham"
+    )
+
+    assert resposta_defasado.status_code == 200
+    assert "defasado" in resposta_defasado.text
+
+
+def test_universo_preset_ibov_substitui_lista(cliente, monkeypatch, tmp_path):
+    arquivo = tmp_path / "universo.md"
+    arquivo.write_text(
+        "# Lista de Ativos — FATORIUM\n\n"
+        "> Atualizado: 01/01/2026 — inicial\n\n"
+        "## Ações (1)\nITUB4\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("INVEST_LISTA_ATIVOS", str(arquivo))
+    monkeypatch.setattr(universo, "DIRETORIO_BACKUPS", tmp_path / "backups")
+    monkeypatch.setattr(
+        "app.fontes.b3_indices.ibovespa",
+        lambda *a, **k: ["PETR4", "VALE3"],
+    )
+    monkeypatch.setattr(db, "abrir_coleta_ou_recusar", lambda *a, **k: None)
+
+    resposta = cliente.post(
+        "/universo/preset",
+        data={"preset": "ibov"},
+        headers={"Origin": "http://testserver"},
+        follow_redirects=False,
+    )
+
+    assert resposta.status_code == 303
+    lido = universo.ler()
+    assert set(lido) == {"PETR4", "VALE3"}
+    assert all(info["classe"] == "acao_b3" for info in lido.values())
+    assert "Carteira IBOV" in arquivo.read_text(encoding="utf-8")
 
 
 

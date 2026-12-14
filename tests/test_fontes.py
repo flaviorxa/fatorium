@@ -3,8 +3,9 @@ from datetime import date, timedelta
 import pandas as pd
 import pytest
 
+from app import config
 from app.fontes import fundamentus_br, yahoo
-from app.fontes.base import com_prazo, com_retry, validar_cotacoes
+from app.fontes.base import Resultado, com_prazo, com_retry, validar_cotacoes
 
 
 def test_normalizar_ticker():
@@ -266,3 +267,107 @@ def test_com_prazo_estoura_em_vez_de_pendurar():
 
     with pytest.raises(TimeoutError):
         com_prazo(lambda: time.sleep(1.0), segundos=0.05)
+
+
+def test_yahoo_falha_e_usa_cotahist(monkeypatch, tmp_path):
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "invest.db")
+    monkeypatch.setattr("app.fontes.base.time.sleep", lambda _: None)
+
+    class TickerFalha:
+        def __init__(self, simbolo):
+            self.simbolo = simbolo
+
+        def history(self, **kwargs):
+            raise RuntimeError("falha yahoo")
+
+    monkeypatch.setattr(yahoo.yf, "Ticker", TickerFalha)
+
+    chamadas_cotahist = []
+    ontem = (date.today() - timedelta(days=1)).isoformat()
+
+    def fake_cotahist(ticker, anos=2):
+        chamadas_cotahist.append((ticker, anos))
+        return pd.DataFrame(
+            [
+                {
+                    "data": ontem,
+                    "abertura": 9.8,
+                    "maxima": 10.2,
+                    "minima": 9.7,
+                    "fechamento": 10.0,
+                    "fechamento_ajustado": 10.0,
+                    "volume": 5000,
+                }
+            ]
+        )
+
+    monkeypatch.setattr(yahoo.cotahist_b3, "historico", fake_cotahist)
+
+    res = yahoo.historico("PETR4")
+    assert isinstance(res, pd.DataFrame)
+    assert len(res) == 1
+    assert any("COTAHIST" in aviso for aviso in res.attrs.get("avisos", []))
+    assert chamadas_cotahist == [("PETR4", 2)]
+
+    chamadas_cotahist.clear()
+    res_btc = yahoo.historico("BTC-USD")
+    assert isinstance(res_btc, Resultado)
+    assert res_btc.ok is False
+    assert chamadas_cotahist == []
+
+
+def test_yahoo_atrasado_completa_com_cotahist(monkeypatch):
+    antiga = date.today() - timedelta(days=10)
+    nova = date.today() - timedelta(days=1)
+
+    class TickerAntigo:
+        def __init__(self, simbolo):
+            self.simbolo = simbolo
+
+        def history(self, **kwargs):
+            return pd.DataFrame(
+                [
+                    {
+                        "Open": 10.0,
+                        "High": 10.5,
+                        "Low": 9.5,
+                        "Close": 10.2,
+                        "Adj Close": 10.2,
+                        "Volume": 1000,
+                    }
+                ],
+                index=pd.DatetimeIndex([pd.Timestamp(antiga)]),
+            )
+
+    monkeypatch.setattr(yahoo.yf, "Ticker", TickerAntigo)
+    monkeypatch.setattr(
+        yahoo.cotahist_b3,
+        "historico",
+        lambda ticker, anos=2: pd.DataFrame(
+            [
+                {
+                    "data": antiga.isoformat(),
+                    "abertura": 10.0,
+                    "maxima": 10.5,
+                    "minima": 9.5,
+                    "fechamento": 10.2,
+                    "fechamento_ajustado": None,
+                    "volume": 1000,
+                },
+                {
+                    "data": nova.isoformat(),
+                    "abertura": 10.3,
+                    "maxima": 10.8,
+                    "minima": 10.1,
+                    "fechamento": 10.6,
+                    "fechamento_ajustado": None,
+                    "volume": 2000,
+                },
+            ]
+        ),
+    )
+
+    res = yahoo.historico("PETR4")
+    assert isinstance(res, pd.DataFrame)
+    assert list(res["data"]) == [antiga.isoformat(), nova.isoformat()]
+    assert any("COTAHIST" in aviso for aviso in res.attrs.get("avisos", []))
