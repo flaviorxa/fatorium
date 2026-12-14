@@ -71,16 +71,18 @@
     </div>
   {% elif modo == "personalizado" %}
     <input type="hidden" name="listas_presente" value="1">
-    <div class="campo">
-      <span>Listas</span>
-      {% for opcao in listas_disponiveis %}
-        <label>
-          <input type="checkbox" name="listas" value="{{ opcao.chave }}" {% if opcao.chave in listas_selecionadas %}checked{% endif %}>
-          {{ opcao.nome }}
-        </label>
-      {% endfor %}
+    <div class="campo campo--listas">
+      <span class="campo-rotulo">Listas</span>
+      <div class="opcoes-listas">
+        {% for opcao in listas_disponiveis %}
+          <label>
+            <input type="checkbox" name="listas" value="{{ opcao.chave }}" {% if opcao.chave in listas_selecionadas %}checked{% endif %}>
+            {{ opcao.nome }}
+          </label>
+        {% endfor %}
+      </div>
     </div>
-    <div class="campo">
+    <div class="campo campo--check">
       <label>
         <input type="checkbox" name="dedup" value="1" {% if dedup %}checked{% endif %}>
         1 ação por empresa
