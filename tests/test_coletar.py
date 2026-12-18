@@ -242,3 +242,55 @@ def test_fii_novo_sem_mapa_casa_o_cnpj_pelo_nome(monkeypatch, tmp_path):
     assert db.consultar(
         "SELECT * FROM falhas WHERE fonte = 'cvm' AND ticker = 'HGBS11'"
     ) == []
+
+def test_fii_fora_dos_informes_da_cvm_vira_aviso_e_nao_falha(monkeypatch, tmp_path):
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "invest.db")
+    _sem_rede(monkeypatch)
+    monkeypatch.setattr(
+        coletar.yahoo,
+        "fundamentos_basicos",
+        lambda ticker: {
+            "price_to_book": None,
+            "book_value": None,
+            "market_cap": None,
+            "nome_longo": None,
+            "moeda": None,
+        },
+    )
+    mapa = {"CRAA11": {"cnpj": "48.903.610/0001-21"}}
+
+    resultado = coletar._coletar_um("CRAA11", "fii", "2y", {}, mapa, True, {})
+
+    assert any("informes da CVM" in aviso for aviso in resultado["avisos"])
+    assert db.consultar("SELECT * FROM falhas WHERE fonte = 'cvm'") == []
+
+
+def test_consenso_pula_classes_que_o_msn_nao_cobre(monkeypatch, tmp_path):
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "invest.db")
+    monkeypatch.setattr(
+        coletar.config,
+        "ler_universo",
+        lambda: {
+            "PETR4": "acao_b3",
+            "AAPL34": "bdr",
+            "HGLG11": "fii",
+            "BOVA11": "etf",
+            "BTC-BRL": "cripto",
+            "^BVSP": "indice",
+        },
+    )
+    vistos: list[str] = []
+
+    def falso(ticker):
+        vistos.append(ticker)
+        return {}, ["sem consenso na fonte"]
+
+    monkeypatch.setattr(coletar.msn, "consenso", falso)
+
+    resumo = coletar.coletar_consenso(
+        ["PETR4", "AAPL34", "HGLG11", "BOVA11", "BTC-BRL", "^BVSP"]
+    )
+
+    assert sorted(vistos) == ["AAPL34", "PETR4"]
+    assert resumo["total"] == 2
+    assert resumo["falhas"] == 0

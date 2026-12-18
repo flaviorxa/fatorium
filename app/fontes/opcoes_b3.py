@@ -35,6 +35,16 @@ def _numero(campo: str, casas: int = 2) -> float | None:
         return None
 
 
+def _baixar_zip(url: str, destino: Path) -> None:
+    requisicao = urllib.request.Request(
+        url,
+        headers={"User-Agent": "FATORIUM/1.0 (+github.com/flaviorxa/fatorium)"},
+    )
+    with urllib.request.urlopen(requisicao, timeout=300) as resposta, open(destino, "wb") as saida:
+        while bloco := resposta.read(1 << 20):
+            saida.write(bloco)
+
+
 def arquivo(ano: int | None = None) -> Path:
     """Baixa o ZIP do ano se a cópia local estiver velha e devolve o caminho.
 
@@ -48,14 +58,18 @@ def arquivo(ano: int | None = None) -> Path:
     velho = not zip_path.exists() or time.time() - zip_path.stat().st_mtime > VALIDADE_S
     if velho:
         destino = zip_path.with_suffix(".tmp")
-        requisicao = urllib.request.Request(
-            URL.format(ano=ano),
-            headers={"User-Agent": "FATORIUM/1.0 (+github.com/flaviorxa/fatorium)"},
-        )
-        with urllib.request.urlopen(requisicao, timeout=300) as resposta, open(destino, "wb") as saida:
-            while bloco := resposta.read(1 << 20):
-                saida.write(bloco)
-        destino.replace(zip_path)
+        # A B3 já devolveu página de manutenção com HTTP 200 no lugar do ZIP;
+        # confere antes de substituir o cache bom que estava em disco.
+        for tentativa in range(2):
+            _baixar_zip(URL.format(ano=ano), destino)
+            if zipfile.is_zipfile(destino):
+                destino.replace(zip_path)
+                break
+            destino.unlink(missing_ok=True)
+            if tentativa == 0:
+                time.sleep(2)
+        else:
+            raise ValueError("COTAHIST: resposta da B3 não é um ZIP válido")
     return zip_path
 
 

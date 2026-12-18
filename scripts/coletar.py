@@ -187,9 +187,10 @@ def _coletar_um(
             cnpj = str(entrada.get("cnpj"))
             fundo = (fundos_cvm or {}).get(cnpj) or (fundos_alt or {}).get(cnpj)
             if fundo is None:
+                # Ausência de publicação da CVM não é erro de coleta: o fundo
+                # pode ter parado de entregar o informe (CRAA11 desde out/2026).
                 motivo = "FII não está nos informes da CVM (mensal, diário, Fiagro, FIP)"
                 avisos.append(f"CVM: {motivo}")
-                db.registrar_falha("cvm", ticker, "informe_mensal", motivo)
             elif fundo.get("data_ref"):
                 fundamentos_cvm = db.gravar_fundos(
                     ticker,
@@ -294,10 +295,25 @@ def coletar_cvm_historicos(anos: list[int] | None = None) -> dict[str, Any]:
 
 
 def coletar_consenso(tickers: list[str]) -> dict[str, Any]:
-    """Coleta apenas o consenso de analistas do MSN, em paralelo (3 workers)."""
+    """Coleta apenas o consenso de analistas do MSN, em paralelo (3 workers).
+
+    Só ação da B3 e BDR têm consenso no MSN; FII, ETF, índice e cripto não
+    publicam contagem de analistas (medido: 0 dos 41 FII/ETF do universo com
+    qualquer campo de consenso). Eles são pulados aqui, não em cada chamador.
+    """
 
     iniciado = _agora()
-    lista = [t.strip().upper() for t in tickers if t and t.strip()]
+    try:
+        universo = config.ler_universo()
+    except FileNotFoundError:
+        universo = {}
+    lista = [
+        t.strip().upper()
+        for t in tickers
+        if t
+        and t.strip()
+        and universo.get(t.strip().upper(), "acao_b3") in {"acao_b3", "bdr"}
+    ]
     resultados: dict[str, dict[str, Any]] = {}
 
     if lista:

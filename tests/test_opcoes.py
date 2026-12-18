@@ -1,6 +1,7 @@
 """Opções: leitura do COTAHIST, Black-Scholes e as estratégias da página."""
 
 import io
+import os
 import math
 import zipfile
 from datetime import date
@@ -372,3 +373,38 @@ def test_mapa_volatilidade_sem_dados():
     assert sem_iv["mapa"] == []
     assert sem_iv["min_iv"] is None
     assert sem_iv["max_iv"] is None
+
+def test_arquivo_recusa_download_que_nao_e_zip_e_preserva_o_cache(monkeypatch, tmp_path):
+    monkeypatch.setattr(opcoes_b3, "PASTA", tmp_path)
+    bom = tmp_path / "COTAHIST_A2026.ZIP"
+    with zipfile.ZipFile(bom, "w") as pacote:
+        pacote.writestr("x.txt", "x")
+    antigo = bom.stat().st_mtime - 30 * 3600
+    os.utime(bom, (antigo, antigo))
+
+    class Resposta:
+        def __init__(self, dados):
+            self.dados = dados
+
+        def read(self, tamanho=-1):
+            dados, self.dados = self.dados, b""
+            return dados
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    monkeypatch.setattr(
+        opcoes_b3.urllib.request,
+        "urlopen",
+        lambda *args, **kwargs: Resposta(b"<html>manutencao</html>"),
+    )
+    monkeypatch.setattr(opcoes_b3.time, "sleep", lambda segundos: None)
+
+    with pytest.raises(ValueError, match="não é um ZIP"):
+        opcoes_b3.arquivo(2026)
+
+    assert zipfile.is_zipfile(bom)
+    assert not (tmp_path / "COTAHIST_A2026.tmp").exists()
